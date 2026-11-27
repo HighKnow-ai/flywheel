@@ -18,7 +18,7 @@ use flywheel_core::forge::{detect_forge, Forge, ForgeCli};
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, ipc_error};
+use super::{emit_change, ipc_error};
 use crate::state::AppState;
 use crate::AppHandle;
 
@@ -139,7 +139,7 @@ pub fn project_landing_set(
     )
     .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, Some(&project_id), "project", Some(&project_id));
+    emit_change(&app, Some(&project_id), "project", Some(&project_id));
     Ok(dto(settings, None))
 }
 
@@ -180,6 +180,6 @@ pub async fn story_landing_refresh(
     })
     .await
     .map_err(|e| ipc_error("story_landing_refresh:join", e))??;
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(landing.map(Into::into))
 }

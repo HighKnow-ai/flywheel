@@ -20,7 +20,7 @@ use flywheel_core::domain::roadmap_round::{describe_proposal, RoadmapRound};
 use flywheel_core::domain::session::ShapingSubject;
 use flywheel_core::domain::session_kind::SessionKind;
 
-use super::emit_board_changed;
+use super::emit_change;
 use super::proposal::ProposalDto;
 use super::session::send_gated_spawn;
 use super::task::send_board_tool_answer;
@@ -164,7 +164,7 @@ fn roadmap_revisit_blocking(
         flywheel_core::login_path::claude_bin,
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
-    emit_board_changed(app, Some(&project_id), "session", Some(&run_id));
+    emit_change(app, Some(&project_id), "session", Some(&run_id));
     Ok(RoadmapSessionDto {
         id: run_id,
         project_id,
@@ -312,7 +312,7 @@ fn confirm_command(
         flywheel_core::login_path::claude_bin,
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
-    emit_board_changed(app, Some(&project_id), "round", None);
+    emit_change(app, Some(&project_id), "round", None);
     Ok(dto)
 }
 
@@ -423,7 +423,7 @@ pub fn roadmap_round_dismiss(
             &super::shaping::release_answer(release),
         );
     }
-    emit_board_changed(&app, Some(&outcome.project_id), "round", Some(&round_id));
+    emit_change(&app, Some(&outcome.project_id), "round", Some(&round_id));
     Ok(())
 }
 

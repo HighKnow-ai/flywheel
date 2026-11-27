@@ -30,7 +30,7 @@ use rusqlite::{Connection, Transaction};
 use serde::Serialize;
 use tauri::{Manager, State};
 
-use super::{emit_board_changed, project_of, project_of_locked};
+use super::{emit_change, project_of, project_of_locked};
 
 use crate::state::AppState;
 
@@ -191,7 +191,7 @@ pub(crate) fn launch_run_for_story(
     })?;
 
     let project_id = project_of_locked(&state.db, "stories", story_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&outcome.run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&outcome.run_id));
 
     Ok(SessionDto {
         id: outcome.run_id,
@@ -232,7 +232,7 @@ pub(crate) fn story_start_blocking(
         |repo_path, request| send_gated_spawn(&state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "stories", &story_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&outcome.run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&outcome.run_id));
     Ok(SessionDto {
         id: outcome.run_id,
         story_id,
@@ -337,7 +337,7 @@ fn story_resume_blocking(
         |repo_path, request| send_gated_spawn(&state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "stories", &story_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&outcome.run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&outcome.run_id));
     Ok(SessionDto {
         id: outcome.run_id,
         story_id,
@@ -555,7 +555,7 @@ fn session_stop_blocking(
     let project_id = project_of(&conn, "sessions", &session_id);
     drop(conn);
 
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&session_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&session_id));
 
     Ok(dto)
 }
@@ -670,7 +670,7 @@ fn session_discard_blocking(
     let project_id = project_of(&conn, "sessions", &session_id);
     drop(conn);
 
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&session_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&session_id));
 
     Ok(dto)
 }
@@ -916,7 +916,7 @@ pub fn handle_inbound_permission_request(app: &AppHandle, event: &serde_json::Va
         }
         PermissionRequestOutcome::Pending { db_request_id } => {
             sidecar.register_pending_permission_request(&db_request_id, run_id, request_id);
-            emit_board_changed(app, project_id.as_deref(), "session", Some(run_id));
+            emit_change(app, project_id.as_deref(), "session", Some(run_id));
         }
         PermissionRequestOutcome::UnknownRun => {}
     }
@@ -955,7 +955,7 @@ pub fn handle_inbound_session_closed(app: &AppHandle, event: &serde_json::Value)
             | flywheel_core::domain::session::SessionClosedOutcome::BackfilledTerminal
     );
     if let (true, Some(run_id)) = (changed, run_id) {
-        emit_board_changed(app, project_id.as_deref(), "session", Some(run_id));
+        emit_change(app, project_id.as_deref(), "session", Some(run_id));
     }
     if let Some(t) = transition {
         crate::notify::push(t);
@@ -1108,7 +1108,7 @@ pub fn session_answer_permission(
             .map_err(|e| e.to_string())?;
     }
 
-    emit_board_changed(
+    emit_change(
         &app,
         project_id.as_deref(),
         "session",
@@ -1148,7 +1148,7 @@ pub fn session_answer_question(
             .map_err(|e| e.to_string())?;
     }
 
-    emit_board_changed(
+    emit_change(
         &app,
         Some(&answered.project_id),
         "session",
@@ -1209,7 +1209,7 @@ pub fn permission_rule_revoke(
         .map_err(|e| e.to_string())?;
     drop(conn);
 
-    emit_board_changed(
+    emit_change(
         &app,
         project_id.as_deref(),
         "permission_rule",
@@ -1667,7 +1667,7 @@ pub fn session_acknowledge(
     let project_id = project_of(&conn, "sessions", &session_id);
     drop(conn);
 
-    emit_board_changed(&app, project_id.as_deref(), "session", Some(&session_id));
+    emit_change(&app, project_id.as_deref(), "session", Some(&session_id));
 
     Ok(())
 }
@@ -1734,7 +1734,7 @@ pub fn session_acknowledge_many(
     drop(conn);
 
     // A batch can span projects, and no single project is honest here: broadcast.
-    emit_board_changed(&app, None, "session", None);
+    emit_change(&app, None, "session", None);
 
     results
 }
@@ -1872,7 +1872,7 @@ pub async fn worktree_remove(
     })
     .await
     .map_err(|e| super::ipc_error("worktree_remove:join", e))??;
-    emit_board_changed(&app, project_id.as_deref(), "worktree", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "worktree", Some(&story_id));
     Ok(())
 }
 
@@ -1906,7 +1906,7 @@ pub async fn worktree_recreate(
     })
     .await
     .map_err(|e| super::ipc_error("worktree_recreate:join", e))??;
-    emit_board_changed(&app, project_id.as_deref(), "worktree", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "worktree", Some(&story_id));
     Ok(())
 }
 
@@ -1932,7 +1932,7 @@ pub fn worktree_forget_record(
     let project_id = project_of(&conn, "stories", &story_id);
     drop(conn);
 
-    emit_board_changed(&app, project_id.as_deref(), "worktree", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "worktree", Some(&story_id));
 
     Ok(())
 }
@@ -2071,7 +2071,7 @@ fn orphan_kill_blocking(
         retain_pending_orphan_unless_killed(&mut pending, &session_id, outcome.killed);
     }
 
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&session_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&session_id));
 
     Ok(OrphanKillDto {
         killed: outcome.killed,

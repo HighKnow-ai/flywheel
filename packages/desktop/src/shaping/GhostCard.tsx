@@ -94,6 +94,8 @@ export interface AmendField {
   hideLabel?: boolean;
   /** A command: drawn in the code face, so `--` never reads as a dash. */
   code?: boolean;
+  /** A closed choice, drawn as a select; the value is one of the options' values, or empty for none yet. */
+  options?: { value: string; label: string }[];
 }
 
 export interface ProposalDecisionProps {
@@ -109,6 +111,9 @@ export interface ProposalDecisionProps {
   afterDecide: (decision: Decision) => Promise<void>;
   /** The edit control's word: "Amend" by default; a judged-on change in Needs you says "Edit" (issue #163). */
   amendWord?: string;
+  /** Accept opens the edit instead of deciding at once, and Amend is not offered: the Proposal needs the developer's
+   * words first (an issue from an outside author). */
+  acceptOpensEdit?: boolean;
 }
 
 /**
@@ -124,6 +129,7 @@ export function ProposalDecision({
   children,
   afterDecide,
   amendWord = "Amend",
+  acceptOpensEdit = false,
 }: ProposalDecisionProps) {
   const fieldId = useId();
   const [mode, setMode] = useState<Mode>("idle");
@@ -154,6 +160,13 @@ export function ProposalDecision({
     if (!amend || !ready) return;
     const values = Object.fromEntries(amend.fields.map((f) => [f.name, (draft[f.name] ?? "").trim()]));
     void decide("amend", () => proposalAmend(proposal.id, amend.payload(values)));
+  }
+
+  function openEdit() {
+    if (!amend) return;
+    setDraft(Object.fromEntries(amend.fields.map((f) => [f.name, f.value])));
+    setError(null);
+    setMode("amending");
   }
 
   function cancel() {
@@ -199,7 +212,24 @@ export function ProposalDecision({
                 >
                   {f.label}
                 </Label>
-                {f.multiline ? (
+                {f.options ? (
+                  <select
+                    id={id}
+                    value={draft[f.name] ?? ""}
+                    disabled={busy}
+                    onKeyDown={onFieldKey}
+                    autoFocus={index === 0}
+                    onChange={(e) => setDraft((d) => ({ ...d, [f.name]: e.target.value }))}
+                    className="h-8 rounded-md border border-input bg-card px-2 text-small"
+                  >
+                    <option value="">Choose…</option>
+                    {f.options.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : f.multiline ? (
                   <Textarea {...common} onChange={(e) => setDraft((d) => ({ ...d, [f.name]: e.target.value }))} />
                 ) : (
                   <Input
@@ -233,16 +263,8 @@ export function ProposalDecision({
           amendRef={amendRef}
           rejectRef={rejectRef}
           className="self-start"
-          onAccept={() => void decide("accept", () => proposalAccept(proposal.id))}
-          onAmend={
-            amend
-              ? () => {
-                  setDraft(Object.fromEntries(amend.fields.map((f) => [f.name, f.value])));
-                  setError(null);
-                  setMode("amending");
-                }
-              : undefined
-          }
+          onAccept={() => (acceptOpensEdit ? openEdit() : void decide("accept", () => proposalAccept(proposal.id)))}
+          onAmend={amend && !acceptOpensEdit ? openEdit : undefined}
           onReject={() => {
             setError(null);
             setMode("rejecting");

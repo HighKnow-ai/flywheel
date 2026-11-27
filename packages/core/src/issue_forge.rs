@@ -48,6 +48,8 @@ pub struct IssueView {
     pub closed: bool,
     pub labels: Vec<String>,
     pub updated_at: String,
+    /// The login of whoever opened the issue; empty when the forge names no one.
+    pub author: String,
 }
 
 /// The answer to a read of the issues changed since a cursor.
@@ -183,6 +185,12 @@ fn issue_views(json: &str) -> Result<Vec<IssueView>, ForgeError> {
                     })
                     .unwrap_or_default(),
                 updated_at: i.get("updated_at")?.as_str()?.to_string(),
+                author: i
+                    .get("user")
+                    .and_then(|u| u.get("login"))
+                    .and_then(|l| l.as_str())
+                    .unwrap_or("")
+                    .to_string(),
             })
         })
         .collect())
@@ -486,6 +494,26 @@ pub mod fake {
             }
         }
 
+        /// An issue opened on the forge by `author`, not by Flywheel. Returns its number.
+        pub fn opened_by(&self, author: &str, title: &str, body: &str) -> u64 {
+            let number = {
+                let mut next = self.next_number.borrow_mut();
+                *next += 1;
+                self.first_number + *next - 1
+            };
+            let updated_at = self.touch();
+            self.issues.borrow_mut().push(IssueView {
+                number,
+                title: title.into(),
+                body: body.into(),
+                closed: false,
+                labels: Vec::new(),
+                updated_at,
+                author: author.into(),
+            });
+            number
+        }
+
         pub fn issue(&self, number: u64) -> Option<IssueView> {
             self.issues
                 .borrow()
@@ -596,6 +624,7 @@ pub mod fake {
                 closed: false,
                 labels: vec![label.into()],
                 updated_at,
+                author: "flywheel-bot".into(),
             });
             if self.lose_next_create_reply.replace(false) {
                 return Err(ForgeError::Failed("the connection dropped".into()));

@@ -807,13 +807,17 @@ pub(crate) fn decide_in_tx(
     now: &str,
 ) -> anyhow::Result<Applied> {
     assert_human_actor_in_tx(tx, actor_id)?;
-    let p = get_proposal(tx, proposal_id)?
+    let mut p = get_proposal(tx, proposal_id)?
         .with_context(|| format!("Proposal {proposal_id:?} not found"))?;
     anyhow::ensure!(
         p.state == "pending",
         "Proposal {proposal_id:?} was already {}",
         p.state
     );
+    if let Decision::Accept { amended } = &decision {
+        let accepted = amended.cloned().unwrap_or_else(|| p.payload.clone());
+        crate::domain::intake::place_in_tx(tx, &mut p, &accepted)?;
+    }
     let scope = EventScope {
         story_id: None,
         epic_id: p.epic_id.as_deref(),

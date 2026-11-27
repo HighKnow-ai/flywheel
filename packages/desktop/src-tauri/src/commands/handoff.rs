@@ -13,7 +13,7 @@ use flywheel_core::domain::handoff::{
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::emit_board_changed;
+use super::emit_change;
 use super::task::send_board_tool_answer;
 use crate::state::AppState;
 
@@ -77,7 +77,7 @@ pub fn spawn_handoff_tool_call(
         let (answer, changed) = answer_handoff_tool_call(&state.db, &run_id, &tool, &args);
         send_board_tool_answer(&app, &run_id, &request_id, &answer);
         if let Some(project_id) = changed {
-            emit_board_changed(&app, Some(&project_id), "story", None);
+            emit_change(&app, Some(&project_id), "story", None);
         }
     });
 }

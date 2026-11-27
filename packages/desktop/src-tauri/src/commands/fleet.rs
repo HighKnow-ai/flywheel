@@ -12,7 +12,7 @@
 use serde::Serialize;
 use tauri::State;
 
-use super::emit_board_changed;
+use super::emit_change;
 
 use super::ipc_error;
 use crate::state::AppState;
@@ -568,7 +568,7 @@ pub async fn worktree_measure(
         }
     }
     // The fleet inventory spans every project: broadcast.
-    emit_board_changed(&app, None, "worktree_size", None);
+    emit_change(&app, None, "worktree_size", None);
     Ok(out)
 }
 
@@ -645,7 +645,7 @@ pub async fn worktree_reclaim(
     .map_err(|e| ipc_error("worktree_reclaim:git", e))?;
 
     // A reclaim batch can span projects, and no single project is honest here: broadcast.
-    emit_board_changed(&app, None, "worktree", None);
+    emit_change(&app, None, "worktree", None);
     Ok(outcomes.into_iter().map(ReclaimOutcomeDto::from).collect())
 }
 

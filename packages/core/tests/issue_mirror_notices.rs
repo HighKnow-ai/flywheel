@@ -46,6 +46,7 @@ fn fixture(login: Option<&str>) -> Fixture {
             enabled: true,
             repo: Some("acme/app".into()),
             forge_login: login.map(str::to_string),
+            ..Default::default()
         },
     )
     .unwrap();

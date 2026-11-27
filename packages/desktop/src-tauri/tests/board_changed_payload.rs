@@ -3,7 +3,7 @@
 //!
 //! The renderer routes each event by its `projectId`, so an emitter that skips the helper (and its
 //! typed `{ projectId, entity, id }` payload) silently re-creates the always-invalidate behaviour
-//! this phase removed. `commands::emit_board_changed` is the only place in the crate that may name
+//! this phase removed. `commands::emit_notices` is the only place in the crate that may name
 //! the event string, and a caller that does not state its scope is rejected at the call site.
 //!
 //! Two-sided, in the house style of `handler_roster.rs`: the real tree must be clean, and a planted
@@ -17,7 +17,9 @@ const EVENT_LITERAL: &str = "\"board:changed\"";
 const HELPER_FILE: &str = "src/commands/mod.rs";
 /// The e2e harness's headless core, which names the event only to forward it to the renderer.
 const HEADLESS_CORE: &str = "src/bin/flywheel-headless.rs";
-const HELPER_CALL: &str = "emit_board_changed(";
+const HELPER_CALL: &str = "emit_change(";
+/// The private function the emit loop wraps; only `HELPER_FILE` may call it.
+const LOOP_CALL: &str = "emit_board_changed(";
 
 /// Every file that calls the helper, sorted, one per line. Listed by name rather than floored by a
 /// call-site count, so emits cannot vanish silently (a file that stops calling the helper fails
@@ -29,7 +31,6 @@ const EMITTING_FILES: &[&str] = &[
     "src/commands/fleet.rs",
     "src/commands/handoff.rs",
     "src/commands/landing.rs",
-    "src/commands/mod.rs",
     "src/commands/project.rs",
     "src/commands/proposal.rs",
     "src/commands/review.rs",
@@ -152,7 +153,7 @@ fn scope_check(files: &[(String, String)]) -> (BTreeSet<String>, usize, Vec<Stri
             let at = line_start;
             line_start += line.len() + 1;
             if is_comment(line)
-                || line.contains("fn emit_board_changed")
+                || line.contains("fn emit_change")
                 || line.trim_start().starts_with("use ")
             {
                 continue;
@@ -193,7 +194,7 @@ fn check_emitting_files(emitting: &BTreeSet<String>, listed: &[&str]) -> Result<
         return Ok(());
     }
     Err(format!(
-        "the files that call `emit_board_changed` and EMITTING_FILES in tests/board_changed_payload.rs \
+        "the files that call `emit_change` and EMITTING_FILES in tests/board_changed_payload.rs \
          disagree; if the change is intended, edit EMITTING_FILES in the same diff.\n\
          calls the helper but not listed: {unlisted:?}\n\
          listed but no longer calls the helper: {missing:?}"
@@ -224,6 +225,37 @@ fn only_the_emit_helper_names_the_board_changed_event() {
          renderer can route it by project. Route these through the helper:\n{}",
         offenders.join("\n")
     );
+}
+
+/// Code lines outside `HELPER_FILE` that call `emit_board_changed`, the function the emit loop wraps.
+fn calls_outside_the_loop(files: &[(String, String)]) -> Vec<String> {
+    files
+        .iter()
+        .filter(|(path, _)| path != HELPER_FILE)
+        .flat_map(|(path, body)| {
+            body.lines()
+                .enumerate()
+                .filter(|(_, line)| !is_comment(line) && line.contains(LOOP_CALL))
+                .map(move |(n, line)| format!("{path}:{}: {}", n + 1, line.trim()))
+        })
+        .collect()
+}
+
+#[test]
+fn no_call_to_emit_board_changed_sits_outside_the_emit_loop() {
+    let files = sources_under(&manifest_dir().join("src"));
+    let offenders = calls_outside_the_loop(&files);
+    assert!(
+        offenders.is_empty(),
+        "a change reaches the renderer through `commands::emit_notices` only; route these through it:\n{}",
+        offenders.join("\n")
+    );
+
+    let planted = "fn sneaky(app: &AppHandle) { emit_board_changed(app, None, \"task\", None); }\n// emit_board_changed(a, b, c, d)\n";
+    let planted = vec![("src/commands/planted.rs".to_string(), planted.to_string())];
+    assert_eq!(calls_outside_the_loop(&planted).len(), 1);
+    let home = vec![(HELPER_FILE.to_string(), planted[0].1.clone())];
+    assert!(calls_outside_the_loop(&home).is_empty());
 }
 
 #[test]
@@ -271,11 +303,11 @@ pub fn sneaky(app: &tauri::AppHandle) {
 
     // The scope matcher: a vague scope and a wrong arity are caught, a stated one is not.
     let calls = "\
-emit_board_changed(&app, project_id.as_deref(), \"task\", Some(&id));
-emit_board_changed(&app, None, \"worktree\", None);
-emit_board_changed(&app, Some(pid.as_str()), \"epic\", Some(&id));
-emit_board_changed(&app, scope, \"task\", Some(&id));
-emit_board_changed(&app, None, \"task\");
+emit_change(&app, project_id.as_deref(), \"task\", Some(&id));
+emit_change(&app, None, \"worktree\", None);
+emit_change(&app, Some(pid.as_str()), \"epic\", Some(&id));
+emit_change(&app, scope, \"task\", Some(&id));
+emit_change(&app, None, \"task\");
 ";
     let (emitting, sites, offenders) =
         scope_check(&[("src/planted.rs".to_string(), calls.to_string())]);

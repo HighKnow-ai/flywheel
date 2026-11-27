@@ -7,7 +7,7 @@ use crate::AppHandle;
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
+use super::{emit_change, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,7 +83,7 @@ pub fn milestone_create(
         .map_err(|e| e.to_string())?;
     let dto = to_dto(&conn, m, current.as_ref().map(|c| c.id.as_str()))?;
     drop(conn);
-    emit_board_changed(&app, Some(&project_id), "milestone", Some(&dto.id));
+    emit_change(&app, Some(&project_id), "milestone", Some(&dto.id));
     Ok(dto)
 }
 
@@ -132,7 +132,7 @@ pub fn milestone_update(
     .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "milestones", &milestone_id);
     drop(conn);
-    emit_board_changed(
+    emit_change(
         &app,
         project_id.as_deref(),
         "milestone",
@@ -161,7 +161,7 @@ pub fn milestone_set_state(
         .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "milestones", &milestone_id);
     drop(conn);
-    emit_board_changed(
+    emit_change(
         &app,
         project_id.as_deref(),
         "milestone",
@@ -192,7 +192,7 @@ pub fn milestone_move(
     .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "milestones", &milestone_id);
     drop(conn);
-    emit_board_changed(
+    emit_change(
         &app,
         project_id.as_deref(),
         "milestone",

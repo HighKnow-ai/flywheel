@@ -170,6 +170,63 @@ pub(crate) fn create_story_in_tx(
     description: Option<&str>,
     rank: Option<&str>,
 ) -> anyhow::Result<Story> {
+    insert_story(
+        tx,
+        actor_id,
+        epic_id,
+        title,
+        description,
+        rank,
+        StoryState::Shaping,
+        None,
+    )
+}
+
+/// Create a Story that is Ready from its first event, as the system's act: no human Make Ready
+/// transition happens, so none is attributed to the developer. `rule` is the standing rule that
+/// allows it, and the creation event records it. Refused for any actor that is not a system actor.
+pub(crate) fn create_ready_story_by_system_in_tx(
+    tx: &Transaction,
+    actor_id: &str,
+    epic_id: &str,
+    title: &str,
+    description: Option<&str>,
+    rule: &str,
+) -> anyhow::Result<Story> {
+    let actor_type: Option<String> = tx
+        .query_row(
+            "SELECT type FROM actors WHERE id = ?1",
+            params![actor_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    anyhow::ensure!(
+        actor_type.as_deref() == Some("system"),
+        "only the system actor creates a Story in Ready"
+    );
+    insert_story(
+        tx,
+        actor_id,
+        epic_id,
+        title,
+        description,
+        None,
+        StoryState::Ready,
+        Some(rule),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_story(
+    tx: &Transaction,
+    actor_id: &str,
+    epic_id: &str,
+    title: &str,
+    description: Option<&str>,
+    rank: Option<&str>,
+    state: StoryState,
+    rule: Option<&str>,
+) -> anyhow::Result<Story> {
     let title = title.trim();
     anyhow::ensure!(!title.is_empty(), "a Story needs a title");
     let description = description.map(str::trim).filter(|d| !d.is_empty());
@@ -210,8 +267,8 @@ pub(crate) fn create_story_in_tx(
 
     tx.execute(
         "INSERT INTO stories (id, project_id, epic_id, key, title, description, state, rank, created_by, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'shaping', ?7, ?8, ?9, ?9)",
-        params![id, project_id, epic_id, key, title, description, rank, actor_id, now],
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?10, ?7, ?8, ?9, ?9)",
+        params![id, project_id, epic_id, key, title, description, rank, actor_id, now, state.as_str()],
     )
     .context("failed to insert the Story")?;
     record_event(
@@ -225,7 +282,15 @@ pub(crate) fn create_story_in_tx(
         },
         actor_id,
         "story.created",
-        &serde_json::json!({ "title": title, "label": format!("Created Story {key} \"{title}\"") }),
+        &match rule {
+            None => {
+                serde_json::json!({ "title": title, "label": format!("Created Story {key} \"{title}\"") })
+            }
+            Some(rule) => serde_json::json!({
+                "title": title, "state": state.as_str(), "rule": rule,
+                "label": format!("Created Story {key} \"{title}\" in {} ({rule})", state.as_str()),
+            }),
+        },
         &now,
     )?;
 
@@ -236,7 +301,7 @@ pub(crate) fn create_story_in_tx(
         key,
         title: title.to_string(),
         description: description.map(str::to_string),
-        state: "shaping".to_string(),
+        state: state.as_str().to_string(),
         runs_after_story_id: None,
         runs_after_reason: None,
         rank,

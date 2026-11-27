@@ -73,7 +73,7 @@ pub(crate) fn ipc_error(context: &str, e: impl std::fmt::Display) -> String {
 /// emitter with genuinely no project scope says so explicitly, and the renderer refreshes
 /// everything rather than dropping the event. `tests/board_changed_payload.rs` fails the build if
 /// any other module names the event string, or calls this without declaring its scope.
-pub fn emit_board_changed<R: tauri::Runtime>(
+fn emit_board_changed<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     project_id: Option<&str>,
     entity: &str,
@@ -88,7 +88,7 @@ pub fn emit_board_changed<R: tauri::Runtime>(
 }
 
 /// The ONE loop that emits the notices a core write returned, after its commit. A handler or a tick
-/// passes what the write gave back; no other code calls [`emit_board_changed`] for a notice.
+/// passes what the write gave back; only this loop calls [`emit_board_changed`].
 pub fn emit_notices<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     notices: flywheel_core::notice::Notices,
@@ -101,6 +101,22 @@ pub fn emit_notices<R: tauri::Runtime>(
             notice.id.as_deref(),
         );
     }
+}
+
+/// Emit one change notice: the project (`None` broadcasts), the entity kind and its id. Goes through
+/// [`emit_notices`], so `emit_board_changed` has no other caller.
+pub fn emit_change<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    project_id: Option<&str>,
+    entity: &'static str,
+    id: Option<&str>,
+) {
+    emit_notices(
+        app,
+        flywheel_core::notice::Notices::one(flywheel_core::notice::Notice::scoped(
+            project_id, entity, id,
+        )),
+    );
 }
 
 /// The project a row belongs to, read on a connection the caller already holds so a notification

@@ -16,7 +16,7 @@ use tauri::{Manager, State};
 
 use super::session::{story_start_blocking, SessionDto};
 use super::story::StoryDto;
-use super::{emit_board_changed, project_of_locked};
+use super::{emit_change, project_of_locked};
 use crate::state::AppState;
 
 /// One note, as the board draws it: `sent`, `delivered` or `undelivered`.
@@ -75,7 +75,7 @@ pub async fn session_note_send(
                 .map_err(|e| format!("{e:#}"))?
         };
         let project_id = project_of_locked(&state.db, "stories", &story_id);
-        emit_board_changed(&app, project_id.as_deref(), "note", Some(&note.id));
+        emit_change(&app, project_id.as_deref(), "note", Some(&note.id));
         if let Some(sidecar) = state.sidecar.as_ref() {
             sidecar
                 .send_note(&note.session_id, &note.id, &note.body)
@@ -113,7 +113,7 @@ pub fn handle_inbound_note_delivered(app: &AppHandle, event: &serde_json::Value)
         .ok();
     drop(conn);
     if changed {
-        emit_board_changed(app, project_id.as_deref(), "note", Some(note_id));
+        emit_change(app, project_id.as_deref(), "note", Some(note_id));
     }
 }
 
@@ -149,7 +149,7 @@ pub async fn story_quick_start(
             )
             .map_err(|e| format!("{e:#}"))?
         };
-        emit_board_changed(&app, Some(&story.project_id), "story", Some(&story.id));
+        emit_change(&app, Some(&story.project_id), "story", Some(&story.id));
         let key = story.key.clone();
         let session = story_start_blocking(&app, story.id.clone(), "").map_err(|why| {
             format!("The Quick Story {key} is on the board, Ready, but it did not start: {why}")

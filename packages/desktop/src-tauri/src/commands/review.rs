@@ -34,7 +34,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::{Manager, State};
 
-use super::{emit_board_changed, ipc_error, validate_text, MAX_PROSE_LEN};
+use super::{emit_change, ipc_error, validate_text, MAX_PROSE_LEN};
 use crate::state::AppState;
 
 /// The handing-off agent's objection to a Check.
@@ -627,7 +627,7 @@ pub async fn story_checks_rerun(
     .await
     .map_err(|e| ipc_error("story_checks_rerun:join", e))?
     .map_err(rerun_error)?;
-    emit_board_changed(
+    emit_change(
         &app,
         Some(&outcome.project_id),
         "story",
@@ -682,7 +682,7 @@ pub async fn story_adr_decide(
     })
     .await
     .map_err(|e| ipc_error("story_adr_decide:join", e))??;
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(())
 }
 
@@ -728,7 +728,7 @@ pub async fn story_merge(
     .map_err(|e| ipc_error("story_merge:join", e))?
     .map_err(merge_error)?;
 
-    emit_board_changed(&app, Some(&outcome.project_id), "story", None);
+    emit_change(&app, Some(&outcome.project_id), "story", None);
     Ok(outcome.into())
 }
 

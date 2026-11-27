@@ -743,12 +743,7 @@ fn handle_inbound_git_lock_exhausted(app: &AppHandle, event: &serde_json::Value)
 
     match result {
         Ok(()) => {
-            crate::commands::emit_board_changed(
-                app,
-                project_id.as_deref(),
-                "session",
-                Some(run_id),
-            );
+            crate::commands::emit_change(app, project_id.as_deref(), "session", Some(run_id));
         }
         Err(err) => {
             eprintln!("failed to record a git lock exhaustion for run {run_id}: {err:#}");

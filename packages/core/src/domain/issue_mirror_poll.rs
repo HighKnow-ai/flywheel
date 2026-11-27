@@ -19,6 +19,7 @@ use crate::domain::actor::system_actor;
 use crate::domain::issue_mirror::{
     issue_number, marker, sent_body, split_content, synced, Kind, MirrorPacing, Pacer, Synced,
 };
+use crate::domain::issue_mirror_intake as intake;
 use crate::domain::proposal::{file_proposal_in_tx, NewProposal, ProposalTarget, ProposalVerb};
 use crate::domain::proposal_apply::SpecField;
 use crate::domain::{now, record_event, EventScope};
@@ -403,8 +404,16 @@ pub(crate) fn poll_project(
             Poll::Changed { etag, issues } => (etag, issues),
         };
     let mut filed_any = false;
+    let settings = crate::domain::issue_mirror::read_settings(conn, project_id)?;
     for issue in &issues {
         let Some((kind, record_id, epic_id)) = record_of(conn, project_id, issue.number)? else {
+            match intake::take_in(conn, project_id, target, &settings, issue) {
+                Ok(changed) => filed_any |= changed,
+                Err(e) => eprintln!(
+                    "issue mirror: issue #{} was not taken in: {e:#}",
+                    issue.number
+                ),
+            }
             continue;
         };
         let Some(have) = synced(conn, &record_id)?.filter(|h| !h.content.is_empty()) else {

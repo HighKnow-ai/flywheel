@@ -50,7 +50,7 @@ fn emit_git_facts_changed(app: &AppHandle, projects: HashSet<Option<String>>) {
     } else {
         None
     };
-    crate::commands::emit_board_changed(app, scope.as_deref(), "git_facts", None);
+    crate::commands::emit_change(app, scope.as_deref(), "git_facts", None);
 }
 
 /// D-114's hot tier: every worktree with a live session, unioned with the Story the renderer says

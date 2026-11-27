@@ -450,7 +450,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 - A Story that fails at In review goes back to Running with a Correction record: the verdict, the reason, the evidence and the scope of the fix.
 - A third correction raises an **Escalation**, a Needs you item, because the Story rather than its session is wrong.
 - **Parked** is a Story set aside because it needs a one-way decision that no record answers. Its reason is the request.
-- **The Run ledger** is one append-only record of every Check result, Agent review, Merge gate result, Correction record and skip. It replaces `check_runs` and keeps ADR 0012's meaning ([ADR draft 5](autopilot/adr-drafts/5-the-run-ledger-holds-every-verdict.md)). A core write returns its change notices ([ADR draft 7](autopilot/adr-drafts/7-a-core-write-returns-its-change-notices.md)).
+- **The Run ledger** is one append-only record of every Check result, Agent review, Merge gate result, Correction record and skip. It replaces `check_runs` and keeps ADR 0012's meaning ([ADR draft 5](autopilot/adr-drafts/5-the-run-ledger-holds-every-verdict.md)). A core write returns its change notices ([ADR 45](adr/0045-every-board-emit-goes-through-one-checked-host-loop.md)).
 
 ### Needs you kinds and the board
 

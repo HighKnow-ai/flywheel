@@ -58,17 +58,30 @@ pub struct MirrorSettings {
     pub repo: Option<String>,
     /// The developer's forge login, mentioned in the comments the mirror makes. `None` mentions no one.
     pub forge_login: Option<String>,
+    /// Forge logins of the project's own automation. An issue they open is trusted as the developer's is.
+    pub automation_logins: Vec<String>,
+}
+
+fn is_login(login: &str) -> bool {
+    !login.is_empty()
+        && login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '[' || c == ']')
 }
 
 pub fn read_settings(conn: &Connection, project_id: &str) -> anyhow::Result<MirrorSettings> {
     conn.query_row(
-        "SELECT mirror_enabled, mirror_repo, mirror_forge_login FROM projects WHERE id = ?1",
+        "SELECT mirror_enabled, mirror_repo, mirror_forge_login, mirror_automation_logins FROM projects WHERE id = ?1",
         params![project_id],
         |r| {
             Ok(MirrorSettings {
                 enabled: r.get::<_, i64>(0)? == 1,
                 repo: r.get(1)?,
                 forge_login: r.get(2)?,
+                automation_logins: r
+                    .get::<_, Option<String>>(3)?
+                    .map(|l| l.split(',').map(str::to_string).collect())
+                    .unwrap_or_default(),
             })
         },
     )
@@ -114,18 +127,37 @@ pub fn set_settings(
             "A forge login holds only letters, digits and dashes."
         );
     }
+    let mut automation_logins: Vec<String> = Vec::new();
+    for login in &settings.automation_logins {
+        let login = login.trim().trim_start_matches('@');
+        if login.is_empty() || automation_logins.iter().any(|l| l == login) {
+            continue;
+        }
+        anyhow::ensure!(
+            is_login(login),
+            "A forge login holds only letters, digits and dashes."
+        );
+        automation_logins.push(login.to_string());
+    }
     let after = MirrorSettings {
         enabled: settings.enabled,
         repo,
         forge_login,
+        automation_logins,
     };
     if read_settings(conn, project_id)? == after {
         return Ok(after);
     }
     let tx = conn.transaction()?;
     tx.execute(
-        "UPDATE projects SET mirror_enabled = ?1, mirror_repo = ?2, mirror_forge_login = ?3 WHERE id = ?4",
-        params![after.enabled as i64, after.repo, after.forge_login, project_id],
+        "UPDATE projects SET mirror_enabled = ?1, mirror_repo = ?2, mirror_forge_login = ?3, mirror_automation_logins = ?4 WHERE id = ?5",
+        params![
+            after.enabled as i64,
+            after.repo,
+            after.forge_login,
+            (!after.automation_logins.is_empty()).then(|| after.automation_logins.join(",")),
+            project_id
+        ],
     )?;
     record_event(
         &tx,
@@ -139,6 +171,7 @@ pub fn set_settings(
             "enabled": after.enabled,
             "repo": after.repo,
             "forge_login": after.forge_login,
+            "automation_logins": after.automation_logins,
             "label": if after.enabled { "Issue mirror turned on" } else { "Issue mirror turned off" },
         }),
         &now(),
@@ -685,6 +718,11 @@ fn mirror_project(
         conn, forge, pacer, pacing, project_id, &target,
     ) {
         eprintln!("issue mirror: a comment for project {project_id} failed: {e:#}");
+    }
+    if let Err(e) = crate::domain::issue_mirror_intake::settle_rejections(
+        conn, forge, pacer, pacing, project_id, &target,
+    ) {
+        eprintln!("issue mirror: closing rejected issues for project {project_id}: {e:#}");
     }
     if crate::domain::issue_mirror_poll::poll_project(
         conn, forge, pacer, pacing, project_id, &target,

@@ -12,6 +12,5 @@ A draft is not an ADR yet, so it stays out of `docs/adr/`. The Story that builds
 | [4](4-autopilot-is-a-pure-plan-applied-on-the-cold-tick.md) | Autopilot is a pure plan, applied on the cold tick |
 | [5](5-the-run-ledger-holds-every-verdict.md) | The Run ledger holds every verdict and replaces `check_runs` |
 | [6](6-one-session-policy-decides-ask-deny-or-park.md) | One session policy in the core decides ask, deny or park |
-| [7](7-a-core-write-returns-its-change-notices.md) | A core write returns its change notices |
 
-Order of building: 2, 3 (with one Story per Landing) and 7 first, because they change no behaviour. Then 1, 5 and 6. Then 4.
+Order of building: 2 and 3 (with one Story per Landing) first, because they change no behaviour. Draft 7 is built: it is ADR 45. Then 1, 5 and 6. Then 4.

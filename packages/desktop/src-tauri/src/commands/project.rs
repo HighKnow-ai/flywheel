@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::path::Path;
 use tauri::State;
 
-use super::emit_board_changed;
+use super::emit_change;
 use crate::state::AppState;
 use crate::AppHandle;
 
@@ -202,7 +202,7 @@ pub fn project_rename(
         flywheel_core::domain::project::rename_project(&mut conn, &actor_id, project_id, &name)
             .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, Some(&project.id), "project", Some(&project.id));
+    emit_change(&app, Some(&project.id), "project", Some(&project.id));
     Ok(project.into())
 }
 

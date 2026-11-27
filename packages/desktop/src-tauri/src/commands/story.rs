@@ -15,7 +15,7 @@ use flywheel_core::domain::session_kind::SessionKind;
 
 use super::criterion::MAX_CHECK_COMMAND_LEN;
 use super::session::SidecarPort;
-use super::{emit_board_changed, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
+use super::{emit_change, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
 use crate::state::AppState;
 use flywheel_core::launch::{launch_session, StartRunOutcome};
 
@@ -68,7 +68,7 @@ pub fn story_create(
     let story = flywheel_core::domain::story::create_story(&mut conn, &actor_id, &epic_id, &title)
         .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, Some(&story.project_id), "story", Some(&story.id));
+    emit_change(&app, Some(&story.project_id), "story", Some(&story.id));
     Ok(story.into())
 }
 
@@ -135,7 +135,7 @@ pub fn story_update(
     .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(())
 }
 
@@ -160,7 +160,7 @@ pub fn story_set_state(
         .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(())
 }
 
@@ -212,7 +212,7 @@ pub fn story_make_ready(
         .map_err(|e| format!("{e:#}"))?;
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(())
 }
 
@@ -274,7 +274,7 @@ fn request_changes_blocking(
         |repo_path, request| super::session::send_gated_spawn(&state, repo_path, request),
     );
     let project_id = super::project_of_locked(&state.db, "stories", &story_id);
-    emit_board_changed(app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(app, project_id.as_deref(), "story", Some(&story_id));
     let outcome = result?;
     Ok(super::session::SessionDto {
         id: outcome.run_id,
@@ -367,7 +367,7 @@ pub async fn story_drop(
     })
     .await
     .map_err(|e| super::ipc_error("story_drop:join", e))??;
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(())
 }
 
@@ -440,7 +440,7 @@ pub fn story_write_by_hand(
     )
     .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, Some(&story.project_id), "story", Some(&story.id));
+    emit_change(&app, Some(&story.project_id), "story", Some(&story.id));
     Ok(story.into())
 }
 
@@ -461,7 +461,7 @@ pub fn story_move(
         .map_err(|e| format!("{e:#}"))?;
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "story", Some(&story_id));
+    emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
     Ok(())
 }
 

@@ -8,7 +8,7 @@ use crate::AppHandle;
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
+use super::{emit_change, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -191,7 +191,7 @@ pub fn proposal_accept(
     let project_id = super::project_of(&conn, "proposals", &proposal_id);
     drop(conn);
     settle(&app, &decided);
-    emit_board_changed(&app, project_id.as_deref(), "proposal", Some(&proposal_id));
+    emit_change(&app, project_id.as_deref(), "proposal", Some(&proposal_id));
     Ok(())
 }
 
@@ -235,7 +235,7 @@ pub fn proposal_amend(
     let project_id = super::project_of(&conn, "proposals", &proposal_id);
     drop(conn);
     settle(&app, &decided);
-    emit_board_changed(&app, project_id.as_deref(), "proposal", Some(&proposal_id));
+    emit_change(&app, project_id.as_deref(), "proposal", Some(&proposal_id));
     Ok(())
 }
 
@@ -263,6 +263,6 @@ pub fn proposal_reject(
     let project_id = super::project_of(&conn, "proposals", &proposal_id);
     drop(conn);
     settle(&app, &decided);
-    emit_board_changed(&app, project_id.as_deref(), "proposal", Some(&proposal_id));
+    emit_change(&app, project_id.as_deref(), "proposal", Some(&proposal_id));
     Ok(())
 }

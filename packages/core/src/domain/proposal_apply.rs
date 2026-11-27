@@ -1297,6 +1297,9 @@ fn apply_new_story(
         params![created.id, accepted.id],
     )
     .context("failed to record the Story the Proposal created")?;
+    if let Some(intake) = crate::domain::intake::Intake::of(payload) {
+        crate::domain::intake::adopt_in_tx(tx, accepted.project_id, &created.id, intake.number)?;
+    }
     // Its criteria and their Checks (issue #166), in order, as `apply_new_criterion` writes one: as the
     // developer who accepted it, the criterion itself not accepted until review.
     for criterion in &story.criteria {

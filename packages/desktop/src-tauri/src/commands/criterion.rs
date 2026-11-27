@@ -8,7 +8,7 @@ use crate::AppHandle;
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, validate_text, MAX_PROSE_LEN};
+use super::{emit_change, validate_text, MAX_PROSE_LEN};
 use crate::state::AppState;
 
 /// The longest Check command accepted over IPC.
@@ -114,7 +114,7 @@ fn mutate(
     let project_id = super::project_of(&conn, "acceptance_criteria", criterion_id);
     write(&mut conn, &actor_id).map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(app, project_id.as_deref(), "criterion", Some(criterion_id));
+    emit_change(app, project_id.as_deref(), "criterion", Some(criterion_id));
     Ok(())
 }
 
@@ -137,7 +137,7 @@ pub fn criterion_create(
     let dto = to_dto(&conn, c, None)?;
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "criterion", Some(&dto.id));
+    emit_change(&app, project_id.as_deref(), "criterion", Some(&dto.id));
     Ok(dto)
 }
 

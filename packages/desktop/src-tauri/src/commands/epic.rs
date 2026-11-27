@@ -7,7 +7,7 @@ use crate::AppHandle;
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
+use super::{emit_change, validate_text, MAX_PROSE_LEN, MAX_TITLE_LEN};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,7 +65,7 @@ pub fn epic_create(
             .map_err(|e| e.to_string())?;
     let dto = to_dto(&conn, epic)?;
     drop(conn);
-    emit_board_changed(&app, Some(&dto.project_id), "epic", Some(&dto.id));
+    emit_change(&app, Some(&dto.project_id), "epic", Some(&dto.id));
     Ok(dto)
 }
 
@@ -117,7 +117,7 @@ pub fn epic_update(
         .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "epics", &epic_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "epic", Some(&epic_id));
+    emit_change(&app, project_id.as_deref(), "epic", Some(&epic_id));
     Ok(())
 }
 
@@ -140,6 +140,6 @@ pub fn epic_set_state(
         .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "epics", &epic_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "epic", Some(&epic_id));
+    emit_change(&app, project_id.as_deref(), "epic", Some(&epic_id));
     Ok(())
 }

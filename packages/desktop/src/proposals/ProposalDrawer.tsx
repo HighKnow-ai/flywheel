@@ -40,8 +40,15 @@ import {
   ScanSearch,
   SquareTerminal,
 } from "lucide-react";
-import { proposalListForTriage, type ProposalDto, type TriageProposalDto } from "../adapters/tauri";
+import {
+  epicList,
+  milestoneList,
+  proposalListForTriage,
+  type ProposalDto,
+  type TriageProposalDto,
+} from "../adapters/tauri";
 import { DuplicateFlag } from "./DuplicateFlag";
+import { intakeOf, type IntakeInfo } from "./intake";
 import { DECIDED, EvidenceLine, notifyDecided, proposalKindWords } from "./proposalWords";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
@@ -129,6 +136,8 @@ function kindIcon(p: ProposalDto): ReactNode {
 function titleOf(t: TriageProposalDto): string {
   const kind = kindOf(t.proposal);
   if (kind === "reorder_story" || kind === "retire_story") return t.targetTitle ?? "";
+  const intake = intakeOf(t.proposal);
+  if (intake?.outside) return intake.issueTitle;
   return field(t.proposal.payload, "title");
 }
 
@@ -146,10 +155,35 @@ function subjectOf(t: TriageProposalDto): string {
 /** What Amend edits: a New Story's title and description, a New Epic's title and problem; nothing else carries text. */
 function amendOf(
   t: TriageProposalDto,
+  epics: { value: string; label: string }[],
 ): { fields: AmendField[]; payload: (values: Record<string, string>) => unknown } | null {
   const payload = (t.proposal.payload ?? {}) as Record<string, unknown>;
+  const intake = intakeOf(t.proposal);
   switch (kindOf(t.proposal)) {
     case "new_story":
+      if (intake) {
+        return {
+          fields: [
+            { name: "epic_id", label: "Epic", value: "", maxLength: 64, required: true, options: epics },
+            {
+              name: "title",
+              label: "Title",
+              value: intake.outside ? intake.issueTitle : field(payload, "title"),
+              maxLength: MAX_STORY_TITLE_LEN,
+              required: true,
+            },
+            {
+              name: "description",
+              label: intake.outside ? "Description, in your words" : "Description",
+              value: field(payload, "description"),
+              maxLength: MAX_STORY_DESCRIPTION_LEN,
+              multiline: true,
+              required: intake.outside,
+            },
+          ],
+          payload: (v) => ({ ...payload, epic_id: v.epic_id, title: v.title, description: v.description || null }),
+        };
+      }
       return {
         fields: [
           {
@@ -250,9 +284,14 @@ interface Group {
   cards: [TriageProposalDto, ...TriageProposalDto[]];
 }
 
+/** The issues opened on GitHub come first, under one heading: none of them lands on an Epic yet. */
 function groupsOf(rows: TriageProposalDto[]): Group[] {
   const groups: Group[] = [];
-  for (const row of rows) {
+  const fromGithub = rows.filter((row) => intakeOf(row.proposal));
+  if (fromGithub.length > 0) {
+    groups.push({ key: "github", epicId: null, cards: fromGithub as Group["cards"] });
+  }
+  for (const row of rows.filter((r) => !intakeOf(r.proposal))) {
     const key = row.proposal.epicId ?? "roadmap";
     const last = groups[groups.length - 1];
     if (last && last.key === key) last.cards.push(row);
@@ -339,7 +378,7 @@ export function ProposalDrawer({ projectId }: { projectId: string }) {
             )}
           </SheetTitle>
           <SheetDescription className="text-small text-muted-foreground">
-            Filed by running Stories, grouped by where each lands. Deciding never pauses an agent.
+            Filed by running Stories or opened on GitHub, grouped by where each lands. Deciding never pauses an agent.
           </SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -350,6 +389,23 @@ export function ProposalDrawer({ projectId }: { projectId: string }) {
   );
 }
 
+/** The project's open Epics, as the choice an Intake Proposal's acceptance names. Read only when a card needs it. */
+function useEpicChoices(projectId: string, enabled: boolean) {
+  const query = useQuery({
+    queryKey: ["board", projectId, "intake-epics"],
+    queryFn: async () => {
+      const milestones = await milestoneList(projectId);
+      const epics = (await Promise.all(milestones.map((m) => epicList(m.id)))).flat();
+      return epics
+        .filter((e) => e.state !== "done" && e.state !== "dropped")
+        .map((e) => ({ value: e.id, label: `${e.key} ${e.title}` }));
+    },
+    enabled,
+  });
+  return query.data ?? NO_CHOICES;
+}
+
+const NO_CHOICES: { value: string; label: string }[] = [];
 const NO_ROWS: TriageProposalDto[] = [];
 const proposalKey = (t: TriageProposalDto) => t.proposal.id;
 
@@ -402,6 +458,10 @@ function TriageList({
   const loaded = query.isSuccess;
   const { shown, done } = useLeavingItems(rows, proposalKey);
   const groups = groupsOf(shown.map((s) => s.item));
+  const epicChoices = useEpicChoices(
+    projectId,
+    rows.some((t) => intakeOf(t.proposal)),
+  );
   const leavingIds = new Set(shown.filter((s) => s.leaving).map((s) => s.key));
   const empty = loaded && shown.length === 0;
   // The loading rule (DESIGN.md § Feedback): nothing for 150 ms of a first read, then the skeleton, held 350 ms.
@@ -489,7 +549,7 @@ function TriageList({
       {groups.map((group) => (
         <section
           key={group.key}
-          data-group={group.epicId ?? "roadmap"}
+          data-group={group.epicId ?? group.key}
           aria-labelledby={`triage-${group.key}`}
           className="flex flex-col gap-2.5"
         >
@@ -503,6 +563,7 @@ function TriageList({
               <TriageCard
                 key={t.proposal.id}
                 card={t}
+                epicChoices={epicChoices}
                 now={now}
                 leaving={leavingIds.has(t.proposal.id)}
                 onLeft={() => done(t.proposal.id)}
@@ -518,13 +579,19 @@ function TriageList({
 
 function GroupHeading({ id, first, count }: { id: string; first: TriageProposalDto; count: number }) {
   const roadmap = first.proposal.epicId === null;
+  const github = intakeOf(first.proposal) !== null;
   return (
     <h3
       id={id}
       tabIndex={-1}
       className="m-0 flex min-w-0 items-center gap-2 px-0.5 text-row font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      {roadmap ? (
+      {github ? (
+        <>
+          <Inbox aria-hidden="true" size={16} className="shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate">From GitHub</span>
+        </>
+      ) : roadmap ? (
         <>
           <Compass aria-hidden="true" size={16} className="shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate">Roadmap · after this Milestone</span>
@@ -564,13 +631,57 @@ function ReorderDiff({ t }: { t: TriageProposalDto }) {
   );
 }
 
+/** Who opened the issue, which one it is, and where to read it. */
+function IntakeSource({ intake }: { intake: IntakeInfo }) {
+  return (
+    <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-meta text-subtle-foreground">
+      <span className="shrink-0">Opened on GitHub by</span>
+      <span className="shrink-0 font-mono">{intake.author || "unknown"}</span>
+      <span className="shrink-0 font-mono tabular-nums">#{intake.number}</span>
+      <span className="min-w-0 truncate font-mono text-muted-foreground">{intake.url}</span>
+    </p>
+  );
+}
+
+/** The pre-triage note: only what a shaping session wrote; an outside author's text is never shown as the Story's. */
+function IntakeNote({ intake }: { intake: IntakeInfo }) {
+  const lines = [
+    ["Recommended Epic", intake.note.epic],
+    ["Kind", intake.note.kind],
+    ["Drafted criterion", intake.note.criterion],
+    ["Risk lane", intake.note.riskLane],
+  ].filter((l): l is [string, string] => l[1] !== null);
+  return (
+    <>
+      {intake.outside && (
+        <p className="m-0 text-small text-muted-foreground">
+          The author is outside the project. Accepting needs a description in your own words; the issue's text goes no
+          further.
+        </p>
+      )}
+      {lines.length > 0 && (
+        <dl data-field="pre-triage-note" className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-small">
+          {lines.map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="m-0 break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </>
+  );
+}
+
 function CardBody({ t }: { t: TriageProposalDto }) {
   const p = t.proposal;
   switch (kindOf(p)) {
     case "new_story": {
       const description = field(p.payload, "description");
+      const intake = intakeOf(p);
       return (
         <>
+          {intake && <IntakeNote intake={intake} />}
           {description && (
             <p className="m-0 line-clamp-4 max-w-[68ch] text-small whitespace-pre-wrap break-words text-muted-foreground">
               {description}
@@ -578,7 +689,9 @@ function CardBody({ t }: { t: TriageProposalDto }) {
           )}
           <ProposedCriteria criteria={proposedCriteria(p.payload)} />
           <p className="m-0 text-meta text-subtle-foreground">
-            Created in Shaping, at the end of the Epic's order; you make it Ready
+            {intake
+              ? "Created in Shaping in the Epic you choose, and keeps the issue's number; you make it Ready"
+              : "Created in Shaping, at the end of the Epic's order; you make it Ready"}
           </p>
         </>
       );
@@ -611,12 +724,14 @@ function CardBody({ t }: { t: TriageProposalDto }) {
 
 function TriageCard({
   card: t,
+  epicChoices,
   now,
   leaving,
   onLeft,
   afterDecide,
 }: {
   card: TriageProposalDto;
+  epicChoices: { value: string; label: string }[];
   now: number;
   leaving: boolean;
   onLeft: () => void;
@@ -626,6 +741,7 @@ function TriageCard({
   const kind = kindOf(p);
   const title = titleOf(t);
   const subject = subjectOf(t);
+  const intake = intakeOf(p);
   return (
     <LeavingItem
       leaving={leaving}
@@ -651,9 +767,14 @@ function TriageCard({
         <ProposalDecision
           proposal={p}
           subject={subject}
-          amend={amendOf(t)}
+          amend={amendOf(t, epicChoices)}
+          acceptOpensEdit={intake !== null}
           afterDecide={async (decision) => {
-            notifyDecided(DECIDED[decision], subject, `Filed by ${t.storyKey}`);
+            notifyDecided(
+              DECIDED[decision],
+              subject,
+              intake ? `Opened on GitHub by ${intake.author}` : `Filed by ${t.storyKey}`,
+            );
             await afterDecide();
           }}
         >
@@ -675,13 +796,17 @@ function TriageCard({
               </span>
             </p>
           )}
-          <p className="m-0 flex min-w-0 items-baseline gap-1.5 text-meta text-subtle-foreground">
-            <span className="shrink-0">Filed by</span>
-            <span className="shrink-0 font-mono">{t.storyKey}</span>
-            <TruncateTip text={t.storyTitle}>
-              <span className="min-w-0 truncate text-muted-foreground">{t.storyTitle}</span>
-            </TruncateTip>
-          </p>
+          {intake ? (
+            <IntakeSource intake={intake} />
+          ) : (
+            <p className="m-0 flex min-w-0 items-baseline gap-1.5 text-meta text-subtle-foreground">
+              <span className="shrink-0">Filed by</span>
+              <span className="shrink-0 font-mono">{t.storyKey}</span>
+              <TruncateTip text={t.storyTitle}>
+                <span className="min-w-0 truncate text-muted-foreground">{t.storyTitle}</span>
+              </TruncateTip>
+            </p>
+          )}
         </ProposalDecision>
       </Card>
     </LeavingItem>

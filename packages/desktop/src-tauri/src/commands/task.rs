@@ -7,7 +7,7 @@ use crate::AppHandle;
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, emit_notices, validate_text, MAX_TITLE_LEN};
+use super::{emit_change, emit_notices, validate_text, MAX_TITLE_LEN};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -54,7 +54,7 @@ pub fn task_add(
         .map_err(|e| e.to_string())?;
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "task", Some(&task.id));
+    emit_change(&app, project_id.as_deref(), "task", Some(&task.id));
     Ok(task.into())
 }
 
@@ -232,7 +232,7 @@ pub fn handle_inbound_board_tool_request(app: &AppHandle, event: &serde_json::Va
         };
         send_board_tool_answer(app, run_id, request_id, &answer);
         if let Some(project_id) = changed {
-            emit_board_changed(app, Some(&project_id), "proposal", None);
+            emit_change(app, Some(&project_id), "proposal", None);
         }
         return;
     }
@@ -252,7 +252,7 @@ pub fn handle_inbound_board_tool_request(app: &AppHandle, event: &serde_json::Va
     };
     send_board_tool_answer(app, run_id, request_id, &answer);
     if let Some(project_id) = changed {
-        emit_board_changed(app, Some(&project_id), "task", None);
+        emit_change(app, Some(&project_id), "task", None);
     }
 }
 

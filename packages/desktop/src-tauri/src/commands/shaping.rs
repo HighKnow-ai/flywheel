@@ -34,7 +34,7 @@ use flywheel_core::domain::session_kind::SessionKind;
 
 use super::session::send_gated_spawn;
 use super::task::send_board_tool_answer;
-use super::{emit_board_changed, project_of_locked, validate_text};
+use super::{emit_change, project_of_locked, validate_text};
 use crate::state::AppState;
 use flywheel_core::launch::{fail_launch, spawn_request_in};
 
@@ -79,7 +79,7 @@ fn epic_shape_blocking<R: tauri::Runtime>(
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "epics", &epic_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&run_id));
     Ok(ShapingSessionDto {
         id: run_id,
         epic_id,
@@ -487,7 +487,7 @@ fn settle(app: &AppHandle, outcome: AnswerOutcome) {
             &release_answer(release),
         );
     }
-    emit_board_changed(
+    emit_change(
         app,
         Some(&outcome.project_id),
         "round",
@@ -553,7 +553,7 @@ pub(crate) fn handle_shaping_tool_request(
         send_board_tool_answer(app, run_id, request_id, &answer);
     }
     if let Some(project_id) = changed {
-        emit_board_changed(
+        emit_change(
             app,
             Some(&project_id),
             if tool == "round_post" {
@@ -598,7 +598,7 @@ fn shaping_continue_blocking(
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "epics", &epic_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&run_id));
     Ok(ShapingSessionDto {
         id: run_id,
         epic_id,
@@ -685,7 +685,7 @@ fn stage_close_blocking(
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "stages", &dto.closed_stage_id);
-    emit_board_changed(
+    emit_change(
         app,
         project_id.as_deref(),
         "stage",
@@ -893,7 +893,7 @@ fn milestone_shape_blocking(
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "milestones", &milestone_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&run_id));
     Ok(MilestoneShapingSessionDto::running(run_id, milestone_id))
 }
 
@@ -941,7 +941,7 @@ fn milestone_shaping_continue_blocking(
         |repo_path, request| send_gated_spawn(state, repo_path, request),
     )?;
     let project_id = project_of_locked(&state.db, "milestones", &milestone_id);
-    emit_board_changed(app, project_id.as_deref(), "session", Some(&run_id));
+    emit_change(app, project_id.as_deref(), "session", Some(&run_id));
     Ok(MilestoneShapingSessionDto::running(run_id, milestone_id))
 }
 

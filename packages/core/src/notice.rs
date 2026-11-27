@@ -17,6 +17,15 @@ impl Notice {
             id: Some(id.to_string()),
         }
     }
+
+    /// A notice whose project or id may be absent: no project broadcasts, no id means the entity kind.
+    pub fn scoped(project_id: Option<&str>, entity: &'static str, id: Option<&str>) -> Self {
+        Self {
+            project_id: project_id.map(str::to_string),
+            entity,
+            id: id.map(str::to_string),
+        }
+    }
 }
 
 /// The notices one write caused, in the order the host emits them.
