@@ -18,6 +18,8 @@ pub struct ReadinessInput<'a> {
     /// "Merge with failing Check": a Check that failed, timed out, did not run or is stale does not
     /// refuse.
     pub with_failing_checks: bool,
+    /// The project mirrors and the Story's issue is not made yet (`issue_mirror_refs::issue_awaited`).
+    pub issue_awaited: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +42,12 @@ pub fn readiness(
             "Only a Story In review merges, and {} is {}.",
             story.key,
             story.state.replace('_', " ")
+        )));
+    }
+    if input.issue_awaited {
+        return Ok(refused(format!(
+            "{}'s issue is still in the outbox. It lands once the issue exists, so the pull request can cite it.",
+            story.key
         )));
     }
     let Some(worktree) = input.worktree else {

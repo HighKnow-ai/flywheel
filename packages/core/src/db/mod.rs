@@ -48,6 +48,7 @@ fn migration_source_list() -> Vec<&'static str> {
         include_str!("migrations/0018_issue_mirror.sql"),
         include_str!("migrations/0019_landing_stories.sql"),
         include_str!("migrations/0020_mirror_poll.sql"),
+        include_str!("migrations/0021_mirror_notices.sql"),
     ]
 }
 

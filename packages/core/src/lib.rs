@@ -23,6 +23,7 @@ pub mod issue_forge;
 pub mod launch;
 pub mod login_path;
 pub mod marker;
+pub mod notice;
 pub mod permission_pattern;
 pub mod proc;
 pub mod query;

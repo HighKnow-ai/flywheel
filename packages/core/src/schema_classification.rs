@@ -81,6 +81,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("mirror_labels", TableClass::Runtime),
     // Writes the Issue mirror owes the forge, applied one at a time; written by the core.
     ("mirror_outbox", TableClass::Runtime),
+    // The comments the mirror owes or has made on a record's issue, one per wait on the developer; written by the core.
+    ("mirror_notices", TableClass::Runtime),
     // Where the mirror's last read of the forge stopped (its ETag and cursor); written by the core.
     ("mirror_poll", TableClass::Runtime),
     // What the forge holds for each mirrored record, as the last write left it; written by the core.

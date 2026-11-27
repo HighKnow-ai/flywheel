@@ -16,6 +16,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::domain::{now, record_event, EventScope};
 use crate::ids::new_id;
+use crate::notice::{Notice, Notices};
 use crate::ranking::{rank_after, rank_before, rank_between};
 
 /// Where a Task is.
@@ -158,7 +159,7 @@ pub fn set_task_state(
     task_id: &str,
     to: TaskState,
     dropped_reason: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Notices> {
     let reason = dropped_reason.map(str::trim).filter(|r| !r.is_empty());
     match to {
         TaskState::Dropped => {
@@ -209,7 +210,7 @@ pub fn set_task_state(
         &now,
     )?;
     tx.commit().context("failed to commit set_task_state")?;
-    Ok(())
+    Ok(Notices::one(Notice::new(&project_id, "task", task_id)))
 }
 
 /// The Story, current rank, project and Epic of a Task, read inside the caller's transaction.
@@ -231,7 +232,7 @@ pub fn rename_task(
     actor_id: &str,
     task_id: &str,
     title: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Notices> {
     let title = title.trim();
     anyhow::ensure!(!title.is_empty(), "a Task needs a title");
     let now = now();
@@ -265,7 +266,7 @@ pub fn rename_task(
         &now,
     )?;
     tx.commit().context("failed to commit rename_task")?;
-    Ok(())
+    Ok(Notices::one(Notice::new(&project_id, "task", task_id)))
 }
 
 /// Replace a Task's note with `note`. A blank note clears it. Written at once, like every Task
@@ -275,7 +276,7 @@ pub fn set_task_note(
     actor_id: &str,
     task_id: &str,
     note: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Notices> {
     let note = note.trim();
     anyhow::ensure!(
         note.chars().count() <= MAX_TASK_NOTE_LEN,
@@ -308,7 +309,7 @@ pub fn set_task_note(
         &now,
     )?;
     tx.commit().context("failed to commit set_task_note")?;
-    Ok(())
+    Ok(Notices::one(Notice::new(&project_id, "task", task_id)))
 }
 
 /// Move a Task within its Story's checklist: just before `before_task_id`, or to the end when that
@@ -318,7 +319,7 @@ pub fn move_task(
     actor_id: &str,
     task_id: &str,
     before_task_id: Option<&str>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Notices> {
     anyhow::ensure!(
         before_task_id != Some(task_id),
         "a Task cannot move before itself"
@@ -367,5 +368,5 @@ pub fn move_task(
         &now,
     )?;
     tx.commit().context("failed to commit move_task")?;
-    Ok(())
+    Ok(Notices::one(Notice::new(&project_id, "task", task_id)))
 }

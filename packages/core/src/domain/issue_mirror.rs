@@ -56,16 +56,19 @@ pub struct MirrorSettings {
     pub enabled: bool,
     /// The forge repository (`owner/name`), when it is not the one `origin` names.
     pub repo: Option<String>,
+    /// The developer's forge login, mentioned in the comments the mirror makes. `None` mentions no one.
+    pub forge_login: Option<String>,
 }
 
 pub fn read_settings(conn: &Connection, project_id: &str) -> anyhow::Result<MirrorSettings> {
     conn.query_row(
-        "SELECT mirror_enabled, mirror_repo FROM projects WHERE id = ?1",
+        "SELECT mirror_enabled, mirror_repo, mirror_forge_login FROM projects WHERE id = ?1",
         params![project_id],
         |r| {
             Ok(MirrorSettings {
                 enabled: r.get::<_, i64>(0)? == 1,
                 repo: r.get(1)?,
+                forge_login: r.get(2)?,
             })
         },
     )
@@ -96,17 +99,33 @@ pub fn set_settings(
         );
         anyhow::ensure!(valid, "The mirror repository is written owner/name.");
     }
+    let forge_login = settings
+        .forge_login
+        .as_deref()
+        .map(|l| l.trim().trim_start_matches('@'))
+        .filter(|l| !l.is_empty())
+        .map(str::to_string);
+    if let Some(login) = &forge_login {
+        let valid = login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        anyhow::ensure!(
+            valid,
+            "A forge login holds only letters, digits and dashes."
+        );
+    }
     let after = MirrorSettings {
         enabled: settings.enabled,
         repo,
+        forge_login,
     };
     if read_settings(conn, project_id)? == after {
         return Ok(after);
     }
     let tx = conn.transaction()?;
     tx.execute(
-        "UPDATE projects SET mirror_enabled = ?1, mirror_repo = ?2 WHERE id = ?3",
-        params![after.enabled as i64, after.repo, project_id],
+        "UPDATE projects SET mirror_enabled = ?1, mirror_repo = ?2, mirror_forge_login = ?3 WHERE id = ?4",
+        params![after.enabled as i64, after.repo, after.forge_login, project_id],
     )?;
     record_event(
         &tx,
@@ -119,6 +138,7 @@ pub fn set_settings(
         &serde_json::json!({
             "enabled": after.enabled,
             "repo": after.repo,
+            "forge_login": after.forge_login,
             "label": if after.enabled { "Issue mirror turned on" } else { "Issue mirror turned off" },
         }),
         &now(),
@@ -127,7 +147,7 @@ pub fn set_settings(
     Ok(after)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     Epic,
     Story,
@@ -661,6 +681,11 @@ fn mirror_project(
             }
         }
     }
+    if let Err(e) = crate::domain::issue_mirror_notices::comment_on_waits(
+        conn, forge, pacer, pacing, project_id, &target,
+    ) {
+        eprintln!("issue mirror: a comment for project {project_id} failed: {e:#}");
+    }
     if crate::domain::issue_mirror_poll::poll_project(
         conn, forge, pacer, pacing, project_id, &target,
     )? {
@@ -676,16 +701,6 @@ pub fn mirror_tick(db: &Mutex<Connection>, cli: &ForgeCli) -> HashSet<Option<Str
             eprintln!("issue mirror: the board database lock was poisoned, skipping this tick");
             return HashSet::new();
         };
-        let any: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM projects WHERE mirror_enabled = 1)",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(false);
-        if !any {
-            return HashSet::new();
-        }
         conn.path().map(str::to_string)
     };
     let Some(path) = path.filter(|p| !p.is_empty()) else {
@@ -702,5 +717,14 @@ pub fn mirror_tick(db: &Mutex<Connection>, cli: &ForgeCli) -> HashSet<Option<Str
             return HashSet::new();
         }
     };
+    let projects: Vec<String> = conn
+        .prepare("SELECT id FROM projects")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .unwrap_or_default();
+    for project_id in projects {
+        if let Err(e) = crate::domain::issue_mirror_refs::sync_issue_refs(&conn, &project_id) {
+            eprintln!("issue mirror: project {project_id}: commit references: {e:#}");
+        }
+    }
     run_mirror(&conn, &GhIssueForge::new(cli), MirrorPacing::default())
 }

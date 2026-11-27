@@ -7,7 +7,7 @@ use crate::AppHandle;
 use serde::Serialize;
 use tauri::State;
 
-use super::{emit_board_changed, validate_text, MAX_TITLE_LEN};
+use super::{emit_board_changed, emit_notices, validate_text, MAX_TITLE_LEN};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,8 +83,7 @@ pub fn task_set_state(
     let mut conn = state.db.lock().map_err(|e| e.to_string())?;
     let actor_id =
         flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
-    let project_id = super::project_of(&conn, "tasks", &task_id);
-    flywheel_core::domain::task::set_task_state(
+    let notices = flywheel_core::domain::task::set_task_state(
         &mut conn,
         &actor_id,
         &task_id,
@@ -93,7 +92,7 @@ pub fn task_set_state(
     )
     .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "task", Some(&task_id));
+    emit_notices(&app, notices);
     Ok(())
 }
 
@@ -109,11 +108,10 @@ pub fn task_rename(
     let mut conn = state.db.lock().map_err(|e| e.to_string())?;
     let actor_id =
         flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
-    let project_id = super::project_of(&conn, "tasks", &task_id);
-    flywheel_core::domain::task::rename_task(&mut conn, &actor_id, &task_id, &title)
+    let notices = flywheel_core::domain::task::rename_task(&mut conn, &actor_id, &task_id, &title)
         .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "task", Some(&task_id));
+    emit_notices(&app, notices);
     Ok(())
 }
 
@@ -134,11 +132,10 @@ pub fn task_set_note(
     let mut conn = state.db.lock().map_err(|e| e.to_string())?;
     let actor_id =
         flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
-    let project_id = super::project_of(&conn, "tasks", &task_id);
-    flywheel_core::domain::task::set_task_note(&mut conn, &actor_id, &task_id, &note)
+    let notices = flywheel_core::domain::task::set_task_note(&mut conn, &actor_id, &task_id, &note)
         .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "task", Some(&task_id));
+    emit_notices(&app, notices);
     Ok(())
 }
 
@@ -154,8 +151,7 @@ pub fn task_move(
     let mut conn = state.db.lock().map_err(|e| e.to_string())?;
     let actor_id =
         flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
-    let project_id = super::project_of(&conn, "tasks", &task_id);
-    flywheel_core::domain::task::move_task(
+    let notices = flywheel_core::domain::task::move_task(
         &mut conn,
         &actor_id,
         &task_id,
@@ -163,7 +159,7 @@ pub fn task_move(
     )
     .map_err(|e| e.to_string())?;
     drop(conn);
-    emit_board_changed(&app, project_id.as_deref(), "task", Some(&task_id));
+    emit_notices(&app, notices);
     Ok(())
 }
 

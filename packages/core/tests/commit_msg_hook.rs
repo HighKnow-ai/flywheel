@@ -164,6 +164,42 @@ fn trailer_line_count(message: &str, key: &str) -> usize {
         .count()
 }
 
+#[test]
+fn a_story_with_an_issue_file_also_cites_its_issue_once() {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let runtime = tempfile::tempdir().expect("runtime dir");
+    let repo = fresh_repo(scratch.path());
+    let project_id = register(scratch.path(), runtime.path(), &repo, "CMH9");
+    let refs = with_scratch_envs(scratch.path(), runtime.path(), || {
+        hooks_dir_for_repo(&project_id).unwrap().join("issue-refs")
+    });
+    std::fs::create_dir_all(&refs).unwrap();
+    std::fs::write(refs.join("fly-42"), "77\n").unwrap();
+
+    commit_on_branch(&repo, &story_branch_name("FLY-42", "Cited"), Some("run-1"));
+    let message = commit_message(&repo);
+    assert!(
+        message.contains("\n\nFlywheel-Story: fly-42\nFlywheel-Run: run-1\nRefs: #77"),
+        "{message:?}"
+    );
+
+    let amend = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["commit", "--amend", "--allow-empty", "--no-edit"])
+        .output()
+        .unwrap();
+    assert!(amend.status.success());
+    assert_eq!(trailer_line_count(&commit_message(&repo), "Refs"), 1);
+
+    commit_on_branch(
+        &repo,
+        &story_branch_name("FLY-43", "Uncited"),
+        Some("run-1"),
+    );
+    assert_eq!(trailer_line_count(&commit_message(&repo), "Refs"), 0);
+}
+
 // --- Stamping, ordering, and the namespace guard --------------------------------------------
 
 #[test]

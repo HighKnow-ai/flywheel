@@ -324,6 +324,16 @@ const PROPOSALS_SQL: &str = concat!(
 /// Everything in `project_id` that waits on the developer, ranked. An empty project returns nothing,
 /// never an error.
 pub fn needs_you(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<NeedsYouItem>> {
+    let mut items = needs_you_waits(conn, project_id)?;
+    for item in items.iter_mut().filter(|i| i.kind == NeedsYouKind::Review) {
+        item.conflicts = crate::domain::review::conflicts_for_story(conn, &item.id)?;
+    }
+    Ok(items)
+}
+
+/// `needs_you` without the conflicting paths of a Story In review, so it never runs git and may run
+/// with the board lock held.
+pub fn needs_you_waits(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<NeedsYouItem>> {
     let mut items = Vec::new();
     push_requests(conn, project_id, &mut items)?;
     let missing = missing_worktrees_for_project(conn, project_id)?;
@@ -458,11 +468,10 @@ fn push_review(
         })?
         .collect::<Result<Vec<_>, _>>()
         .context("failed to read the Stories In review")?;
-    for mut item in rows
+    for item in rows
         .into_iter()
         .filter(|item| !missing.contains(&item.id.as_str()))
     {
-        item.conflicts = crate::domain::review::conflicts_for_story(conn, &item.id)?;
         items.push(item);
     }
     Ok(())

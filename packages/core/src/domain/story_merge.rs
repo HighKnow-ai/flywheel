@@ -187,6 +187,7 @@ pub fn merge_story_with(
                 .is_some_and(|w| Path::new(&w.path).is_dir()),
             repo,
             with_failing_checks: options.with_failing_checks,
+            issue_awaited: crate::domain::issue_mirror_refs::issue_awaited(conn, story_id)?,
         },
         || review_for_story(conn, story_id),
     )?;

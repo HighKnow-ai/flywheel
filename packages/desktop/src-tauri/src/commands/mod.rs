@@ -87,6 +87,22 @@ pub fn emit_board_changed<R: tauri::Runtime>(
     .ok();
 }
 
+/// The ONE loop that emits the notices a core write returned, after its commit. A handler or a tick
+/// passes what the write gave back; no other code calls [`emit_board_changed`] for a notice.
+pub fn emit_notices<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    notices: flywheel_core::notice::Notices,
+) {
+    for notice in notices {
+        emit_board_changed(
+            app,
+            notice.project_id.as_deref(),
+            notice.entity,
+            notice.id.as_deref(),
+        );
+    }
+}
+
 /// The project a row belongs to, read on a connection the caller already holds so a notification
 /// never opens a second one. `table` is one of the fixed literals below (never caller-supplied
 /// text); any other table, or a row that no longer exists, resolves to `None`, which the emit

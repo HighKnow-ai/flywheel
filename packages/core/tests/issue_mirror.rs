@@ -41,6 +41,7 @@ fn fixture() -> Fixture {
         &MirrorSettings {
             enabled: true,
             repo: Some("acme/app".into()),
+            ..Default::default()
         },
     )
     .unwrap();

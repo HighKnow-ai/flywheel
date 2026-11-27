@@ -48,6 +48,10 @@ pub const TRAILER_STORY_KEY: &str = "Flywheel-Story";
 /// is unset (a commit the user typed by hand in their own terminal).
 pub const TRAILER_RUN_KEY: &str = "Flywheel-Run";
 
+/// The directory of the hooks directory that holds one file per Story, named by its lowercase key,
+/// whose content is the Story's issue number. The commit-msg hook stamps `Refs: #N` from it.
+pub const ISSUE_REFS_DIR: &str = "issue-refs";
+
 /// `<runtime>/git-hooks/<project_id>/` — deliberately under Flywheel's runtime directory, never
 /// inside the developer's own repository: `core.hooksPath` accepts an absolute path, and nothing
 /// this module generates belongs in the developer's working tree.
@@ -205,16 +209,22 @@ if [ -z "$story_key" ]; then
   exit 0
 fi
 
-"$FLYWHEEL_REAL_GIT" interpret-trailers --if-exists doNothing --in-place \
-  --trailer "{story_trailer_key}: $story_key" \
-  --trailer "{run_trailer_key}: ${{FLYWHEEL_RUN_ID:-manual}}" \
-  -- "$1"
+# The Story's issue, when the Issue mirror made one: the mirror leaves its number in a file of this
+# hooks directory. A message that already cites the issue is left alone.
+issue=$(tr -cd '0-9' < "$(dirname "$0")/{issue_refs_dir}/$story_key" 2>/dev/null)
+msg="$1"
+set -- --trailer "{story_trailer_key}: $story_key" --trailer "{run_trailer_key}: ${{FLYWHEEL_RUN_ID:-manual}}"
+if [ -n "$issue" ] && ! grep -q "^Refs:\{{0,1\}} #$issue\$" "$msg"; then
+  set -- "$@" --trailer "Refs: #$issue"
+fi
+"$FLYWHEEL_REAL_GIT" interpret-trailers --if-exists doNothing --in-place "$@" -- "$msg"
 exit $?
 "#,
         marker = COMMIT_MSG_MARKER,
         real_git = shell_quote(real_git),
         story_trailer_key = TRAILER_STORY_KEY,
         run_trailer_key = TRAILER_RUN_KEY,
+        issue_refs_dir = ISSUE_REFS_DIR,
     )
 }
 

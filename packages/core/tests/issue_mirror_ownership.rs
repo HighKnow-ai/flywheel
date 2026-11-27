@@ -36,6 +36,7 @@ fn fixture() -> Fixture {
     let settings = MirrorSettings {
         enabled: true,
         repo: Some("acme/app".into()),
+        ..Default::default()
     };
     set_settings(&mut conn, &actor, &project.id, &settings).unwrap();
     let m = create_milestone(&mut conn, &project.id, &actor, "M", None).unwrap();
@@ -123,6 +124,12 @@ fn a_retitle_on_github_is_put_back_explained_and_filed_in_triage() {
     assert_eq!(p.target_id.as_deref(), Some(f.epic_id.as_str()));
     assert_eq!(p.payload["text"], "Something else");
 
+    run_mirror(&f.conn, &forge, fast());
+    let announced = writes_after(&forge, before + 2);
+    assert!(
+        matches!(&announced[..], [Write::Comment { number: 100, body }] if body.contains("Proposal")),
+        "the Proposal waiting on the Epic is announced once: {announced:#?}"
+    );
     let settled = forge.log().len();
     run_mirror(&f.conn, &forge, fast());
     run_mirror(&f.conn, &forge, fast());
