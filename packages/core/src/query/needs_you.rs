@@ -248,7 +248,7 @@ const REVIEW_SQL: &str = "SELECT s.id, s.key, s.title, \
         COALESCE((SELECT MAX(r.ended_at) FROM sessions r WHERE r.story_id = s.id), s.updated_at) \
     FROM stories s WHERE s.project_id = ?1 AND (s.state = 'in_review' \
         OR (s.state = 'landing' AND EXISTS \
-            (SELECT 1 FROM landings l WHERE l.story_id = s.id AND l.note IS NOT NULL)))";
+            (SELECT 1 FROM landing_stories ls JOIN landings l ON l.id = ls.landing_id WHERE ls.story_id = s.id AND l.note IS NOT NULL)))";
 
 /// A pending judged-on change (`judged_on_proposal!`), with what it changes as the board holds it now:
 /// the criterion, its Story and its Check, or the Epic and its spec; and the Story that filed it.
@@ -316,7 +316,7 @@ const ROUNDS_SQL: &str = concat!(
 const PROPOSALS_SQL: &str = concat!(
     "SELECT COUNT(*), COUNT(DISTINCT s.story_id), COUNT(DISTINCT p.epic_id), \
         COALESCE(MAX(p.epic_id IS NULL), 0), MIN(p.created_at) \
-    FROM proposals p JOIN sessions s ON s.id = p.session_id \
+    FROM proposals p LEFT JOIN sessions s ON s.id = p.session_id \
     WHERE p.project_id = ?1 AND ",
     crate::query::awaits_triage!()
 );

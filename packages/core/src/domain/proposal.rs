@@ -370,7 +370,8 @@ pub struct ReorderPlaces {
 }
 
 /// One card of the triage drawer (docs/mvp-spec.md §5, issue #162): a Proposal awaiting triage, with
-/// the Story whose session filed it and the record it lands on.
+/// the Story whose session filed it and the record it lands on. A Proposal the Issue mirror filed
+/// names the record it amends where the Story would be.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TriageProposal {
     pub proposal: Proposal,
@@ -404,7 +405,7 @@ pub struct DuplicateOf {
 /// Every Proposal awaiting triage in `project_id` (`crate::query::awaits_triage`: pending, filed by a
 /// Story session, not a judged-on change), in the drawer's order: grouped by the Epic each lands on, in
 /// Roadmap order (its Milestone's rank, then its own), then the New Epics, which land on the Roadmap;
-/// oldest first within a group. The filing Story comes through `sessions`.
+/// oldest first within a group. The filing Story comes through `sessions`; the Issue mirror files none.
 pub fn proposals_for_triage(
     conn: &Connection,
     project_id: &str,
@@ -412,10 +413,10 @@ pub fn proposals_for_triage(
     const SQL: &str = concat!(
         "SELECT p.id, p.project_id, p.session_id, p.epic_id, p.verb, p.target_type, p.target_id, p.payload, p.rationale, \
             p.state, p.rejection_reason, p.decided_by, p.created_at, p.stage_id, p.round_id, p.evidence, p.duplicate_of, \
-            fs.id, fs.key, fs.title, e.key, e.title, nm.title, ts.key, ts.title \
+            COALESCE(fs.id, ts.id, e.id, p.id), COALESCE(fs.key, ts.key, e.key, ''), COALESCE(fs.title, ts.title, e.title, ''), e.key, e.title, nm.title, ts.key, ts.title \
          FROM proposals p \
-         JOIN sessions ss ON ss.id = p.session_id \
-         JOIN stories fs ON fs.id = ss.story_id \
+         LEFT JOIN sessions ss ON ss.id = p.session_id \
+         LEFT JOIN stories fs ON fs.id = ss.story_id \
          LEFT JOIN epics e ON e.id = p.epic_id \
          LEFT JOIN milestones em ON em.id = e.milestone_id \
          LEFT JOIN stories ts ON ts.id = p.target_id AND p.target_type = 'story' \

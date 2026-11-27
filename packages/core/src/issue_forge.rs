@@ -39,7 +39,48 @@ impl CloseReason {
     }
 }
 
+/// An issue as the forge holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueView {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub closed: bool,
+    pub labels: Vec<String>,
+    pub updated_at: String,
+}
+
+/// The answer to a read of the issues changed since a cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Poll {
+    /// The answer to the `etag` sent: nothing changed, and the read cost the forge nothing.
+    NotModified,
+    Changed {
+        etag: Option<String>,
+        /// Oldest change first, one page at most.
+        issues: Vec<IssueView>,
+    },
+}
+
+/// The issues one read returns at most.
+pub const POLL_PAGE: usize = 100;
+
 pub trait IssueForge {
+    /// The number of the newest issue whose body holds `marker`, if there is one.
+    fn find_by_marker(
+        &self,
+        target: &MirrorTarget,
+        marker: &str,
+    ) -> Result<Option<u64>, ForgeError>;
+    /// Issues (pull requests excluded) changed since `since`, oldest change first.
+    fn poll_issues(
+        &self,
+        target: &MirrorTarget,
+        since: Option<&str>,
+        etag: Option<&str>,
+    ) -> Result<Poll, ForgeError>;
+    fn reopen_issue(&self, target: &MirrorTarget, number: u64) -> Result<(), ForgeError>;
+    fn comment(&self, target: &MirrorTarget, number: u64, body: &str) -> Result<(), ForgeError>;
     fn ensure_label(&self, target: &MirrorTarget, label: &str) -> Result<(), ForgeError>;
     /// Create an issue with one label and return its number.
     fn create_issue(
@@ -112,7 +153,128 @@ impl<'a> GhIssueForge<'a> {
     }
 }
 
+fn issue_views(json: &str) -> Result<Vec<IssueView>, ForgeError> {
+    let bad = |e: serde_json::Error| {
+        ForgeError::Failed(format!(
+            "The GitHub CLI answered with issues Flywheel cannot read: {e}"
+        ))
+    };
+    let items: Vec<serde_json::Value> = serde_json::from_str(json).map_err(bad)?;
+    Ok(items
+        .iter()
+        .filter(|i| i.get("pull_request").is_none())
+        .filter_map(|i| {
+            Some(IssueView {
+                number: i.get("number")?.as_u64()?,
+                title: i.get("title")?.as_str()?.to_string(),
+                body: i
+                    .get("body")
+                    .and_then(|b| b.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                closed: i.get("state")?.as_str()? == "closed",
+                labels: i
+                    .get("labels")
+                    .and_then(|l| l.as_array())
+                    .map(|l| {
+                        l.iter()
+                            .filter_map(|l| l.get("name")?.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                updated_at: i.get("updated_at")?.as_str()?.to_string(),
+            })
+        })
+        .collect())
+}
+
 impl IssueForge for GhIssueForge<'_> {
+    fn find_by_marker(
+        &self,
+        target: &MirrorTarget,
+        marker: &str,
+    ) -> Result<Option<u64>, ForgeError> {
+        let path = format!(
+            "repos/{}/issues?state=all&sort=created&direction=desc&per_page={POLL_PAGE}",
+            target.repo
+        );
+        let json = self.run(&target.workdir, &["api", &path], "list issues")?;
+        Ok(issue_views(&json)?
+            .into_iter()
+            .find(|i| i.body.contains(marker))
+            .map(|i| i.number))
+    }
+
+    fn poll_issues(
+        &self,
+        target: &MirrorTarget,
+        since: Option<&str>,
+        etag: Option<&str>,
+    ) -> Result<Poll, ForgeError> {
+        let mut path = format!(
+            "repos/{}/issues?state=all&sort=updated&direction=asc&per_page={POLL_PAGE}",
+            target.repo
+        );
+        if let Some(since) = since {
+            path.push_str(&format!("&since={since}"));
+        }
+        let condition = etag.map(|e| format!("If-None-Match: {e}"));
+        let mut args = vec!["api", "-i"];
+        if let Some(condition) = &condition {
+            args.extend(["-H", condition]);
+        }
+        args.push(&path);
+        let out = self.cli.run_gh(&target.workdir, &args)?;
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        let (head, body) = stdout.split_once("\n\n").unwrap_or((&stdout, ""));
+        if head.lines().next().is_some_and(|l| l.contains(" 304")) {
+            return Ok(Poll::NotModified);
+        }
+        if !out.status.success() {
+            return Err(ForgeError::Failed(format!(
+                "The GitHub CLI could not list issues: {}",
+                last_line(&out.stderr)
+            )));
+        }
+        let etag = head.lines().find_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            name.eq_ignore_ascii_case("etag")
+                .then(|| value.trim().to_string())
+        });
+        Ok(Poll::Changed {
+            etag,
+            issues: issue_views(body)?,
+        })
+    }
+
+    fn reopen_issue(&self, target: &MirrorTarget, number: u64) -> Result<(), ForgeError> {
+        let number = number.to_string();
+        self.run(
+            &target.workdir,
+            &["issue", "reopen", &number, "--repo", &target.repo],
+            "reopen an issue",
+        )
+        .map(|_| ())
+    }
+
+    fn comment(&self, target: &MirrorTarget, number: u64, body: &str) -> Result<(), ForgeError> {
+        let number = number.to_string();
+        self.run(
+            &target.workdir,
+            &[
+                "issue",
+                "comment",
+                &number,
+                "--repo",
+                &target.repo,
+                "--body",
+                body,
+            ],
+            "comment on an issue",
+        )
+        .map(|_| ())
+    }
+
     fn ensure_label(&self, target: &MirrorTarget, label: &str) -> Result<(), ForgeError> {
         match self.run(
             &target.workdir,
@@ -267,6 +429,13 @@ pub mod fake {
             parent: u64,
             child: u64,
         },
+        Reopen {
+            number: u64,
+        },
+        Comment {
+            number: u64,
+            body: String,
+        },
     }
 
     #[derive(Default)]
@@ -276,6 +445,13 @@ pub mod fake {
         pub fail_next: RefCell<u32>,
         next_number: RefCell<u64>,
         pub first_number: u64,
+        /// The issues the fake holds, as the forge would show them.
+        pub issues: RefCell<Vec<IssueView>>,
+        /// The next create is made, but its answer is lost.
+        pub lose_next_create_reply: RefCell<bool>,
+        /// Every read of changed issues: the ETag sent, and whether it answered `NotModified`.
+        pub polls: RefCell<Vec<(Option<String>, bool)>>,
+        clock: RefCell<u64>,
     }
 
     impl FakeIssueForge {
@@ -294,6 +470,34 @@ pub mod fake {
                 .collect()
         }
 
+        fn touch(&self) -> String {
+            let mut clock = self.clock.borrow_mut();
+            *clock += 1;
+            format!("2026-01-01T00:{:02}:{:02}Z", *clock / 60, *clock % 60)
+        }
+
+        /// An edit made on the forge by someone else: the change is not a write of Flywheel's.
+        pub fn edited_on_forge(&self, number: u64, change: impl FnOnce(&mut IssueView)) {
+            let updated_at = self.touch();
+            let mut issues = self.issues.borrow_mut();
+            if let Some(issue) = issues.iter_mut().find(|i| i.number == number) {
+                change(issue);
+                issue.updated_at = updated_at;
+            }
+        }
+
+        pub fn issue(&self, number: u64) -> Option<IssueView> {
+            self.issues
+                .borrow()
+                .iter()
+                .find(|i| i.number == number)
+                .cloned()
+        }
+
+        fn changed(&self, number: u64, change: impl FnOnce(&mut IssueView)) {
+            self.edited_on_forge(number, change);
+        }
+
         fn record(&self, write: Write) -> Result<(), ForgeError> {
             let mut fail = self.fail_next.borrow_mut();
             if *fail > 0 {
@@ -306,6 +510,62 @@ pub mod fake {
     }
 
     impl IssueForge for FakeIssueForge {
+        fn find_by_marker(
+            &self,
+            _: &MirrorTarget,
+            marker: &str,
+        ) -> Result<Option<u64>, ForgeError> {
+            Ok(self
+                .issues
+                .borrow()
+                .iter()
+                .rev()
+                .find(|i| i.body.contains(marker))
+                .map(|i| i.number))
+        }
+
+        fn poll_issues(
+            &self,
+            _: &MirrorTarget,
+            since: Option<&str>,
+            etag: Option<&str>,
+        ) -> Result<Poll, ForgeError> {
+            let current = format!("W/\"{}\"", *self.clock.borrow());
+            let unchanged = etag == Some(current.as_str());
+            self.polls
+                .borrow_mut()
+                .push((etag.map(str::to_string), unchanged));
+            if unchanged {
+                return Ok(Poll::NotModified);
+            }
+            let mut issues: Vec<IssueView> = self
+                .issues
+                .borrow()
+                .iter()
+                .filter(|i| since.is_none_or(|s| i.updated_at.as_str() >= s))
+                .cloned()
+                .collect();
+            issues.sort_by(|a, b| a.updated_at.cmp(&b.updated_at));
+            issues.truncate(POLL_PAGE);
+            Ok(Poll::Changed {
+                etag: Some(current),
+                issues,
+            })
+        }
+
+        fn reopen_issue(&self, _: &MirrorTarget, number: u64) -> Result<(), ForgeError> {
+            self.record(Write::Reopen { number })?;
+            self.changed(number, |i| i.closed = false);
+            Ok(())
+        }
+
+        fn comment(&self, _: &MirrorTarget, number: u64, body: &str) -> Result<(), ForgeError> {
+            self.record(Write::Comment {
+                number,
+                body: body.into(),
+            })
+        }
+
         fn ensure_label(&self, _: &MirrorTarget, label: &str) -> Result<(), ForgeError> {
             self.record(Write::Label(label.into()))
         }
@@ -328,6 +588,18 @@ pub mod fake {
                 label: label.into(),
             })?;
             *self.next_number.borrow_mut() += 1;
+            let updated_at = self.touch();
+            self.issues.borrow_mut().push(IssueView {
+                number,
+                title: title.into(),
+                body: body.into(),
+                closed: false,
+                labels: vec![label.into()],
+                updated_at,
+            });
+            if self.lose_next_create_reply.replace(false) {
+                return Err(ForgeError::Failed("the connection dropped".into()));
+            }
             Ok(number)
         }
 
@@ -346,7 +618,16 @@ pub mod fake {
                 body: body.into(),
                 add: add_label.into(),
                 remove: remove_label.into(),
-            })
+            })?;
+            self.changed(number, |i| {
+                i.title = title.into();
+                i.body = body.into();
+                i.labels.retain(|l| l != remove_label);
+                if !i.labels.iter().any(|l| l == add_label) {
+                    i.labels.push(add_label.into());
+                }
+            });
+            Ok(())
         }
 
         fn close_issue(
@@ -355,7 +636,9 @@ pub mod fake {
             number: u64,
             reason: CloseReason,
         ) -> Result<(), ForgeError> {
-            self.record(Write::Close { number, reason })
+            self.record(Write::Close { number, reason })?;
+            self.changed(number, |i| i.closed = true);
+            Ok(())
         }
 
         fn add_sub_issue(

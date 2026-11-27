@@ -158,6 +158,17 @@ impl SpecChange {
     }
 }
 
+/// An edit made on the forge to a field the board owns (the Issue mirror files it): its `field` is
+/// not an Epic spec field (`title`, `state` or `body`), so accepting it records the decision, and for
+/// an Epic's `title` also rewrites the title.
+fn is_forge_edit(payload: &Value) -> bool {
+    payload.get("source").and_then(Value::as_str) == Some("github")
+        && payload
+            .get("field")
+            .and_then(Value::as_str)
+            .is_some_and(|f| SpecField::parse(f).is_err())
+}
+
 /// Whether a Proposal of `verb` on `target` is a spec change.
 pub fn is_spec_change(verb: ProposalVerb, target: ProposalTarget) -> bool {
     verb == ProposalVerb::Amend && target == ProposalTarget::Epic
@@ -947,7 +958,7 @@ pub fn validate_payload(
     target: ProposalTarget,
     payload: &Value,
 ) -> anyhow::Result<()> {
-    if is_spec_change(verb, target) {
+    if is_spec_change(verb, target) && !is_forge_edit(payload) {
         SpecChange::from_payload(payload)?;
     }
     if RoadmapChange::is_kind(verb, target) {
@@ -1077,10 +1088,32 @@ pub(crate) fn apply_in_tx(
     if !is_spec_change(accepted.verb, accepted.target) {
         return Ok(Applied::RecordedOnly);
     }
-    let change = SpecChange::from_payload(payload)?;
     let epic_id = accepted
         .target_id
         .context("a spec change names the Epic it amends")?;
+    if is_forge_edit(payload) {
+        if payload.get("field").and_then(Value::as_str) == Some("title") {
+            let title = payload
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let epic =
+                get_epic(tx, epic_id)?.with_context(|| format!("Epic {epic_id:?} not found"))?;
+            update_epic_in_tx(
+                tx,
+                actor_id,
+                epic_id,
+                title,
+                &epic.spec,
+                json!({
+                    "label": "Accepted a Proposal: retitled the Epic",
+                    "proposal_id": accepted.id,
+                }),
+            )?;
+        }
+        return Ok(Applied::RecordedOnly);
+    }
+    let change = SpecChange::from_payload(payload)?;
     let epic = get_epic(tx, epic_id)?.with_context(|| format!("Epic {epic_id:?} not found"))?;
     let mut spec = epic.spec.clone();
     *change.field.slot(&mut spec) = Some(change.text.clone());

@@ -1056,7 +1056,7 @@ fn a_command_that_landed_nothing_waits_quietly_then_needs_the_developer() {
 
         f.conn
             .execute(
-                "UPDATE landings SET created_at = '2020-01-01T00:00:00Z' WHERE story_id = ?1",
+                "UPDATE landings SET created_at = '2020-01-01T00:00:00Z' WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1)",
                 params![f.story.id],
             )
             .unwrap();

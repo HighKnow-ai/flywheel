@@ -21,6 +21,7 @@ fn fast() -> MirrorPacing {
     MirrorPacing {
         min_gap: Duration::from_millis(30),
         max_writes: 100,
+        poll_gap: Duration::ZERO,
     }
 }
 

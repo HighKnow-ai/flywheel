@@ -31,11 +31,11 @@ use serde_json::Value;
 use crate::domain::actor::assert_human_actor;
 use crate::domain::adr_link::{is_linked, link_adr_in_tx, AdrLinkTarget};
 use crate::domain::landing;
+use crate::domain::readiness::{readiness, Readiness, ReadinessInput};
 use crate::domain::review::{
     close_review_in_tx, open_review_in_tx, read_review_diff, review_for_story, ReviewDiff,
-    StoryReview,
 };
-use crate::domain::review_decisions::{accepted_epic_adrs, new_adr_paths, stored_adr_decisions};
+use crate::domain::review_decisions::{accepted_epic_adrs, new_adr_paths};
 use crate::domain::story::{get_story, set_story_state_in_tx, Story, StoryState};
 use crate::domain::worktree::{record_worktree_removed_in_tx, worktree_for_story, Worktree};
 use crate::domain::{now, record_event, EventScope};
@@ -126,71 +126,6 @@ pub(crate) fn refuse<T>(reason: impl Into<String>) -> anyhow::Result<T> {
     Err(MergeRefused(reason.into()).into())
 }
 
-/// The refusals that read the board and the worktree, in the order the developer fixes them.
-fn refusal(key: &str, review: &StoryReview, options: MergeOptions) -> Option<String> {
-    if review.live_session {
-        return Some(format!("{key} has a live session. Stop it before merging."));
-    }
-    let unaccepted: Vec<String> = review
-        .unaccepted()
-        .map(|c| format!("\"{}\"", c.statement))
-        .collect();
-    if !unaccepted.is_empty() {
-        return Some(format!(
-            "Accept every criterion before merging. Not accepted yet: {}.",
-            unaccepted.join(", ")
-        ));
-    }
-    let held: Vec<String> = review
-        .review
-        .as_ref()
-        .map(|r| stored_adr_decisions(&r.adr_decisions))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|d| d.decision.holds_merge())
-        .map(|d| format!("{} ({})", d.path, d.decision.words()))
-        .collect();
-    if !held.is_empty() {
-        return Some(format!(
-            "An ADR is marked for the agent to change: {}. Request changes to send it back, or set it to Keep.",
-            held.join(", ")
-        ));
-    }
-    if !review.uncommitted.is_empty() {
-        return Some(format!(
-            "{key}'s worktree has uncommitted changes ({}). Commit or discard them, then merge.",
-            review.uncommitted.join(", ")
-        ));
-    }
-    if !review.failing_checks.is_empty() && !options.with_failing_checks {
-        let named: Vec<String> = review
-            .failing_checks
-            .iter()
-            .map(|k| format!("`{}` ({})", k.command, k.failing_words()))
-            .collect();
-        return Some(format!(
-            "A Check has not passed at the branch's head: {}. Re-run the Checks, or use Merge with failing Check.",
-            named.join(", ")
-        ));
-    }
-    None
-}
-
-/// Refuse a worktree or branch Flywheel does not own, as Drop does.
-fn guard_owned(worktree: &Worktree, repo: &Path) -> anyhow::Result<()> {
-    let path = Path::new(&worktree.path);
-    if path == repo || !path.starts_with(git::worktree_root_from_env()) {
-        return refuse("Merge refused: the Story's worktree is not a Flywheel worktree.");
-    }
-    let branch = worktree.branch.as_str();
-    if branch == worktree.base_branch
-        || !branch.starts_with(crate::branch::FLYWHEEL_BRANCH_NAMESPACE)
-    {
-        return refuse("Merge refused: the Story's branch is not a Flywheel Story branch.");
-    }
-    Ok(())
-}
-
 /// The ADRs the branch adds between `base_tip` and `head`, relative to the project, as ADR links
 /// are, also for a project in a subdirectory of its repository. One accepted in shaping keeps its
 /// Epic Proposal and is left out.
@@ -236,35 +171,33 @@ pub fn merge_story_with(
     assert_human_actor(conn, actor_id)?;
     let story =
         get_story(conn, story_id)?.with_context(|| format!("Story {story_id:?} not found"))?;
-    if story.state != StoryState::InReview.as_str() {
-        return refuse(format!(
-            "Only a Story In review merges, and {} is {}.",
-            story.key,
-            story.state.replace('_', " ")
-        ));
-    }
-    let Some(worktree) = worktree_for_story(conn, story_id)? else {
-        return refuse(format!("{} has no worktree to merge from.", story.key));
-    };
-    let worktree_path = Path::new(&worktree.path);
-    if !worktree_path.is_dir() {
-        return refuse(format!(
-            "{}'s worktree is missing from disk. Recreate it, or drop the Story.",
-            story.key
-        ));
-    }
+    let worktree = worktree_for_story(conn, story_id)?;
     let repo_path: String = conn.query_row(
         "SELECT repo_path FROM projects WHERE id = ?1",
         params![story.project_id],
         |r| r.get(0),
     )?;
     let repo = Path::new(&repo_path);
-    guard_owned(&worktree, repo)?;
-
-    let review = review_for_story(conn, story_id)?;
-    if let Some(reason) = refusal(&story.key, &review, options) {
-        return refuse(reason);
-    }
+    let ready = readiness(
+        ReadinessInput {
+            story: &story,
+            worktree: worktree.as_ref(),
+            worktree_on_disk: worktree
+                .as_ref()
+                .is_some_and(|w| Path::new(&w.path).is_dir()),
+            repo,
+            with_failing_checks: options.with_failing_checks,
+        },
+        || review_for_story(conn, story_id),
+    )?;
+    let review = match ready {
+        Readiness::Refused(reason) => return refuse(reason),
+        Readiness::Ready(review) => *review,
+    };
+    let Some(worktree) = worktree else {
+        anyhow::bail!("{} is ready and has no worktree", story.key);
+    };
+    let worktree_path = Path::new(&worktree.path);
     let head = review
         .head_sha
         .clone()
@@ -472,14 +405,14 @@ pub(crate) fn finish_merge(
     set_story_state_in_tx(&tx, actor_id, story_id, StoryState::Merged)?;
     let request_url: Option<String> = tx
         .query_row(
-            "SELECT request_url FROM landings WHERE story_id = ?1",
+            "SELECT request_url FROM landings WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1)",
             params![story_id],
             |r| r.get(0),
         )
         .optional()?
         .flatten();
     tx.execute(
-        "UPDATE landings SET request_state = 'merged', note = NULL, updated_at = ?1 WHERE story_id = ?2",
+        "UPDATE landings SET request_state = 'merged', note = NULL, updated_at = ?1 WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?2)",
         params![now, story_id],
     )?;
     let overridden_json = Value::Array(overridden.clone());

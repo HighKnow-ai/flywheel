@@ -38,6 +38,7 @@ use crate::domain::worktree::{worktree_for_story, Worktree};
 use crate::domain::{now, record_event, EventScope};
 use crate::forge::{detect_forge, last_line, Forge, ForgeCli, ForgeError, RequestState};
 use crate::git;
+use crate::ids::new_id;
 
 /// The longest a landing command may run.
 const LANDING_COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -352,15 +353,23 @@ pub(crate) fn start_landing(
     }
     set_story_state_in_tx(&tx, actor_id, &story.id, StoryState::Landing)?;
     let overridden_json = Value::Array(overridden.clone());
+    let landing_id: String = tx
+        .query_row(
+            "SELECT landing_id FROM landing_stories WHERE story_id = ?1",
+            params![story.id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(new_id);
     tx.execute(
-        "INSERT INTO landings (story_id, project_id, mode, forge, branch, base_branch, head_sha, request_url, request_state, note, failing_checks_overridden, created_at, updated_at)
+        "INSERT INTO landings (id, project_id, mode, forge, branch, base_branch, head_sha, request_url, request_state, note, failing_checks_overridden, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)
-         ON CONFLICT(story_id) DO UPDATE SET created_at = excluded.created_at, mode = excluded.mode, forge = excluded.forge, branch = excluded.branch,
+         ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, mode = excluded.mode, forge = excluded.forge, branch = excluded.branch,
            base_branch = excluded.base_branch, head_sha = excluded.head_sha, request_url = excluded.request_url,
            request_state = excluded.request_state, note = excluded.note,
            failing_checks_overridden = excluded.failing_checks_overridden, updated_at = excluded.updated_at",
         params![
-            story.id,
+            landing_id,
             story.project_id,
             mode.as_str(),
             forge.as_str(),
@@ -373,6 +382,10 @@ pub(crate) fn start_landing(
             overridden_json.to_string(),
             now
         ],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO landing_stories (landing_id, story_id, position) VALUES (?1, ?2, 0)",
+        params![landing_id, story.id],
     )?;
     let label = match &request_url {
         Some(_) => format!("{} is landing: {} opened", story.key, forge.request_word()),
@@ -445,7 +458,7 @@ pub fn landing_for_story(
     story_id: &str,
 ) -> anyhow::Result<Option<StoryLanding>> {
     conn.query_row(
-        "SELECT mode, forge, request_url, request_state, note FROM landings WHERE story_id = ?1",
+        "SELECT mode, forge, request_url, request_state, note FROM landings WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1)",
         params![story_id],
         |r| {
             Ok(StoryLanding {
@@ -475,7 +488,7 @@ pub struct LandingPlan {
 pub fn landing_plans(conn: &Connection, only: Option<&str>) -> anyhow::Result<Vec<LandingPlan>> {
     let mut stmt = conn.prepare(
         "SELECT s.id, s.project_id, p.repo_path, l.branch, l.forge
-         FROM stories s JOIN landings l ON l.story_id = s.id JOIN projects p ON p.id = s.project_id
+         FROM stories s JOIN landing_stories ls ON ls.story_id = s.id JOIN landings l ON l.id = ls.landing_id JOIN projects p ON p.id = s.project_id
          WHERE s.state = 'landing' AND (?1 IS NULL OR s.id = ?1) AND l.forge IS NOT NULL",
     )?;
     let rows = stmt
@@ -611,7 +624,7 @@ const COMMAND_NO_REQUEST_GRACE_SECS: i64 = 60 * 60;
 
 fn command_landing_without_request(conn: &Connection, plan: &LandingPlan) -> bool {
     conn.query_row(
-        "SELECT mode = 'command' FROM landings WHERE story_id = ?1",
+        "SELECT mode = 'command' FROM landings WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1)",
         params![plan.story_id],
         |r| r.get(0),
     )
@@ -632,7 +645,7 @@ fn command_without_request(
 ) -> anyhow::Result<bool> {
     let (head, base, waited): (String, String, i64) = conn.query_row(
         "SELECT head_sha, base_branch, CAST((julianday('now') - julianday(created_at)) * 86400 AS INTEGER)
-         FROM landings WHERE story_id = ?1",
+         FROM landings WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1)",
         params![plan.story_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<i64>>(2)?.unwrap_or(0))),
     )?;
@@ -691,7 +704,7 @@ fn complete_merged(
         );
     };
     let (head, base, overridden): (String, String, String) = conn.query_row(
-        "SELECT head_sha, base_branch, failing_checks_overridden FROM landings WHERE story_id = ?1",
+        "SELECT head_sha, base_branch, failing_checks_overridden FROM landings WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1)",
         params![plan.story_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
@@ -702,7 +715,7 @@ fn complete_merged(
     let new_adrs = new_adrs_of(conn, story, repo, &base_tip, &head).unwrap_or_default();
     if let Some(url) = url {
         conn.execute(
-            "UPDATE landings SET request_url = ?1 WHERE story_id = ?2",
+            "UPDATE landings SET request_url = ?1 WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?2)",
             params![url, plan.story_id],
         )?;
     }
@@ -738,7 +751,7 @@ fn write_landing(
     let changed = tx.execute(
         "UPDATE landings SET note = ?1, request_url = COALESCE(?2, request_url),
            request_state = COALESCE(?3, request_state), updated_at = ?4
-         WHERE story_id = ?5 AND (note IS NOT ?1 OR request_url IS NOT COALESCE(?2, request_url)
+         WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?5) AND (note IS NOT ?1 OR request_url IS NOT COALESCE(?2, request_url)
            OR request_state IS NOT COALESCE(?3, request_state))",
         params![note, url, state.map(RequestState::as_str), now, story_id],
     )?;

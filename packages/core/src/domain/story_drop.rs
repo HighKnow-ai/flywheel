@@ -113,7 +113,7 @@ pub fn drop_story(conn: &mut Connection, actor_id: &str, story_id: &str) -> anyh
     // Say so on the Story's landing row, which stays readable.
     conn.execute(
         "UPDATE landings SET note = 'The Story was dropped, but its request is still open on the forge with auto-merge on, and it can still merge. Close it there if it must not.'
-         WHERE story_id = ?1 AND request_url IS NOT NULL AND request_state IN ('open', 'unknown')",
+         WHERE id = (SELECT landing_id FROM landing_stories WHERE story_id = ?1) AND request_url IS NOT NULL AND request_state IN ('open', 'unknown')",
         params![story_id],
     )
     .context("failed to note the open request on the dropped Story")?;

@@ -30,10 +30,14 @@ pub const MIN_WRITE_GAP: Duration = Duration::from_secs(1);
 /// The most writes one tick makes, so a tick ends in bounded time.
 pub const MAX_WRITES_PER_TICK: usize = 30;
 
+/// How often the forge is asked what changed on it.
+pub const POLL_GAP: Duration = Duration::from_secs(60);
+
 #[derive(Debug, Clone, Copy)]
 pub struct MirrorPacing {
     pub min_gap: Duration,
     pub max_writes: usize,
+    pub poll_gap: Duration,
 }
 
 impl Default for MirrorPacing {
@@ -41,6 +45,7 @@ impl Default for MirrorPacing {
         Self {
             min_gap: MIN_WRITE_GAP,
             max_writes: MAX_WRITES_PER_TICK,
+            poll_gap: POLL_GAP,
         }
     }
 }
@@ -123,27 +128,27 @@ pub fn set_settings(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Epic,
     Story,
 }
 
 impl Kind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Kind::Epic => "epic",
             Kind::Story => "story",
         }
     }
 
-    fn table(self) -> &'static str {
+    pub(crate) fn table(self) -> &'static str {
         match self {
             Kind::Epic => "epics",
             Kind::Story => "stories",
         }
     }
 
-    fn parse(value: &str) -> anyhow::Result<Self> {
+    pub(crate) fn parse(value: &str) -> anyhow::Result<Self> {
         match value {
             "epic" => Ok(Kind::Epic),
             "story" => Ok(Kind::Story),
@@ -164,8 +169,27 @@ struct Desired {
 
 impl Desired {
     fn content(&self) -> String {
-        format!("{}\n\u{0}\n{}", self.title, self.body)
+        content_of(&self.title, &self.body)
     }
+}
+
+pub(crate) fn content_of(title: &str, body: &str) -> String {
+    format!("{title}\n\u{0}\n{body}")
+}
+
+/// The title and body of a `mirror_synced` content string.
+pub(crate) fn split_content(content: &str) -> (&str, &str) {
+    content.split_once("\n\u{0}\n").unwrap_or((content, ""))
+}
+
+/// The line that ties a forge issue to its record, so a create that was made but never stored is found.
+pub(crate) fn marker(record_id: &str) -> String {
+    format!("<!-- flywheel:{record_id} -->")
+}
+
+/// The body Flywheel sends: the text, then the marker.
+pub(crate) fn sent_body(body: &str, record_id: &str) -> String {
+    format!("{body}\n\n{}", marker(record_id))
 }
 
 fn section(out: &mut String, heading: &str, text: Option<String>) {
@@ -264,14 +288,14 @@ fn desired(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<Des
     }
 }
 
-struct Synced {
-    content: String,
-    label: String,
-    closed_reason: Option<CloseReason>,
-    parent_linked: bool,
+pub(crate) struct Synced {
+    pub(crate) content: String,
+    pub(crate) label: String,
+    pub(crate) closed_reason: Option<CloseReason>,
+    pub(crate) parent_linked: bool,
 }
 
-fn synced(conn: &Connection, record_id: &str) -> anyhow::Result<Option<Synced>> {
+pub(crate) fn synced(conn: &Connection, record_id: &str) -> anyhow::Result<Option<Synced>> {
     Ok(conn
         .query_row(
             "SELECT content, label, closed_reason, parent_linked FROM mirror_synced WHERE record_id = ?1",
@@ -291,7 +315,7 @@ fn synced(conn: &Connection, record_id: &str) -> anyhow::Result<Option<Synced>> 
         .optional()?)
 }
 
-fn issue_number(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<u64>> {
+pub(crate) fn issue_number(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<u64>> {
     let sql = format!("SELECT issue_number FROM {} WHERE id = ?1", kind.table());
     Ok(conn
         .query_row(&sql, params![id], |r| r.get::<_, Option<i64>>(0))
@@ -357,14 +381,14 @@ pub fn plan(conn: &Connection, project_id: &str) -> anyhow::Result<usize> {
 }
 
 /// Spaces the writes: each one starts at least `min_gap` after the previous one ended.
-struct Pacer {
+pub(crate) struct Pacer {
     min_gap: Duration,
     last_end: Option<Instant>,
-    made: usize,
+    pub(crate) made: usize,
 }
 
 impl Pacer {
-    fn paced<T>(&mut self, call: impl FnOnce() -> T) -> T {
+    pub(crate) fn paced<T>(&mut self, call: impl FnOnce() -> T) -> T {
         if let Some(last) = self.last_end {
             let wait = self.min_gap.saturating_sub(last.elapsed());
             if !wait.is_zero() {
@@ -383,6 +407,7 @@ struct Row {
     kind: Kind,
     record_id: String,
     op: String,
+    attempts: i64,
 }
 
 /// The target of a project's writes, or `None` when the project has none (mirror off, or no GitHub
@@ -446,9 +471,28 @@ fn apply(
     let number = issue_number(conn, row.kind, &row.record_id)?;
     match (row.op.as_str(), number) {
         ("create", None) => {
-            ensure_label(conn, forge, pacer, project_id, target, &want.label)?;
-            let number =
-                pacer.paced(|| forge.create_issue(target, &want.title, &want.body, &want.label))?;
+            // A create already tried may have been made on the forge before its number was stored. It
+            // is counted before the call, so a crash during the call is counted too.
+            let tried = row.attempts > 0;
+            conn.execute(
+                "UPDATE mirror_outbox SET attempts = attempts + 1 WHERE id = ?1",
+                params![row.id],
+            )?;
+            let found = if tried {
+                forge.find_by_marker(target, &marker(&row.record_id))?
+            } else {
+                None
+            };
+            let (number, content, label) = match found {
+                Some(number) => (number, String::new(), String::new()),
+                None => {
+                    ensure_label(conn, forge, pacer, project_id, target, &want.label)?;
+                    let body = sent_body(&want.body, &row.record_id);
+                    let number = pacer
+                        .paced(|| forge.create_issue(target, &want.title, &body, &want.label))?;
+                    (number, want.content(), want.label.clone())
+                }
+            };
             let tx = conn.unchecked_transaction()?;
             tx.execute(
                 &format!(
@@ -459,7 +503,7 @@ fn apply(
             )?;
             tx.execute(
                 "INSERT OR REPLACE INTO mirror_synced (record_id, record_kind, project_id, content, label) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![row.record_id, row.kind.as_str(), project_id, want.content(), want.label],
+                params![row.record_id, row.kind.as_str(), project_id, content, label],
             )?;
             tx.commit()?;
             Ok(true)
@@ -477,7 +521,7 @@ fn apply(
                     target,
                     number,
                     &want.title,
-                    &want.body,
+                    &sent_body(&want.body, &row.record_id),
                     &want.label,
                     &have.label,
                 )
@@ -527,19 +571,26 @@ fn apply(
 fn queued(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<Row>> {
     let rows = conn
         .prepare(
-            "SELECT id, record_kind, record_id, op FROM mirror_outbox WHERE project_id = ?1 ORDER BY id",
+            "SELECT id, record_kind, record_id, op, attempts FROM mirror_outbox WHERE project_id = ?1 ORDER BY id",
         )?
         .query_map(params![project_id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     rows.into_iter()
-        .map(|(id, kind, record_id, op)| {
+        .map(|(id, kind, record_id, op, attempts)| {
             Ok(Row {
                 id,
                 kind: Kind::parse(&kind)?,
                 record_id,
                 op,
+                attempts,
             })
         })
         .collect()
@@ -584,7 +635,7 @@ fn mirror_project(
     plan(conn, project_id)?;
     for row in queued(conn, project_id)? {
         if pacer.made >= pacing.max_writes {
-            break;
+            return Ok(());
         }
         match apply(conn, forge, pacer, project_id, &target, &row) {
             Ok(numbered) => {
@@ -599,16 +650,21 @@ fn mirror_project(
                     None => format!("{e:#}"),
                 };
                 conn.execute(
-                    "UPDATE mirror_outbox SET attempts = attempts + 1, last_error = ?1 WHERE id = ?2",
+                    "UPDATE mirror_outbox SET attempts = attempts + (op != 'create'), last_error = ?1 WHERE id = ?2",
                     params![reason, row.id],
                 )?;
                 eprintln!(
                     "issue mirror: a write for {} failed: {reason}",
                     row.record_id
                 );
-                break;
+                return Ok(());
             }
         }
+    }
+    if crate::domain::issue_mirror_poll::poll_project(
+        conn, forge, pacer, pacing, project_id, &target,
+    )? {
+        changed.insert(Some(project_id.to_string()));
     }
     Ok(())
 }

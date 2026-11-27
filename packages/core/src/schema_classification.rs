@@ -49,6 +49,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("events", TableClass::Infrastructure),
     // What a Landing Story waits for: its request, the forge's last answer and a note (ADR 0042).
     ("landings", TableClass::Runtime),
+    // The Stories a Landing carries, in order (ADR draft 3).
+    ("landing_stories", TableClass::Runtime),
     // The Milestone: an outcome with an exit test; the Roadmap is their rank order.
     ("milestones", TableClass::Canonical),
     // A tool-permission request a session raised and a human answers.
@@ -79,6 +81,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("mirror_labels", TableClass::Runtime),
     // Writes the Issue mirror owes the forge, applied one at a time; written by the core.
     ("mirror_outbox", TableClass::Runtime),
+    // Where the mirror's last read of the forge stopped (its ETag and cursor); written by the core.
+    ("mirror_poll", TableClass::Runtime),
     // What the forge holds for each mirrored record, as the last write left it; written by the core.
     ("mirror_synced", TableClass::Runtime),
     // Application settings.
