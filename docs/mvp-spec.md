@@ -433,7 +433,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 - **The Risk lane** is contained, wide or one-way. It is classified at Shaping, then again from the real diff.
 - **Prepare-only:** a one-way Story, and every change to an owner-guarded doc, is built to In review and never merged by Autopilot.
 - A wide Story lands in a Batch of its own.
-- **Spend** is a **Spend cap** on the Story, approved with its Epic. The cap sums Run ledger rows, and a session gets `--max-budget-usd` set to what is left.
+- **Spend** is a **Spend cap** on the Story, approved with its Epic. The cap sums Run ledger rows, and a session gets `--max-budget-usd` set to what is left. A Story carries a spend line (what Shaping expects it to cost) and the cap; a Story with no cap has no budget flag. A Start with nothing left is refused, and an unattended session that reports spend past the cap parks its Story. A ledger row is an `estimate` (a session's reported cost) or `measured`.
 
 ### Running and landing
 

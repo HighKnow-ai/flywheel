@@ -172,6 +172,65 @@ pub fn record_landing_lane(
     tx.commit().context("failed to commit the Story's lane")
 }
 
+/// Store Shaping's guess from the paths the Story names. The guess never replaces a reading of the
+/// landing check, and it is no act of the Developer's: it is written as the system actor, and an event
+/// is written only when the lane changed.
+pub fn record_shaping_lane(
+    conn: &mut Connection,
+    story_id: &str,
+    lane: RiskLane,
+    rule: &str,
+) -> anyhow::Result<()> {
+    let tx = conn.transaction()?;
+    let (project_id, epic_id, key): (String, String, String) = tx
+        .query_row(
+            "SELECT project_id, epic_id, key FROM stories WHERE id = ?1",
+            params![story_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .with_context(|| format!("Story {story_id:?} not found"))?;
+    let before = story_lane(&tx, story_id)?;
+    if before
+        .as_ref()
+        .is_some_and(|l| l.source == LaneSource::Landing)
+    {
+        return Ok(());
+    }
+    let at = now();
+    tx.execute(
+        "INSERT INTO story_lanes (story_id, lane, source, rule, head_sha, classified_at) \
+         VALUES (?1, ?2, 'shaping', ?3, NULL, ?4) \
+         ON CONFLICT (story_id) DO UPDATE SET lane = ?2, rule = ?3, classified_at = ?4 \
+         WHERE source = 'shaping'",
+        params![story_id, lane.as_str(), rule, at],
+    )
+    .context("failed to store the Story's lane guess")?;
+    let before = before.map(|l| l.lane);
+    if before != Some(lane) {
+        record_event(
+            &tx,
+            &project_id,
+            "story",
+            story_id,
+            EventScope {
+                story_id: Some(story_id),
+                epic_id: Some(&epic_id),
+            },
+            AUTOPILOT_ACTOR_ID,
+            "story.lane_set",
+            &serde_json::json!({
+                "field": "risk_lane",
+                "before": before.map(RiskLane::as_str),
+                "after": lane.as_str(),
+                "label": format!("{key} is guessed in the {} lane: {rule}", lane.as_str()),
+            }),
+            &at,
+        )?;
+    }
+    tx.commit()
+        .context("failed to commit the Story's lane guess")
+}
+
 /// The lane the plan reads for a Story: the stored one.
 pub fn effective_lane(conn: &Connection, story_id: &str) -> anyhow::Result<Option<RiskLane>> {
     Ok(story_lane(conn, story_id)?.map(|l| l.lane))

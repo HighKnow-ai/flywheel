@@ -6,7 +6,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use common::{new_story, seeded_git_project, with_scratch_worktree_root};
+use common::{new_story, seeded_git_project, shape_story, with_scratch_worktree_root};
 use flywheel_core::autopilot::apply::{apply_action, record_skip, tick, Host};
 use flywheel_core::autopilot::rules::{Action, Limits};
 use flywheel_core::domain::authority::{grant_epic, withdraw_grant};
@@ -209,6 +209,7 @@ fn the_tick_does_nothing_with_no_live_grant() {
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();
         let story = new_story(&mut conn, &project.id, &human, "Ungranted");
+        shape_story(&mut conn, &human, &story.id);
         set_story_state(&mut conn, &human, &story.id, StoryState::Ready).unwrap();
         let db = Mutex::new(conn);
         let host = RecordingHost::default();
@@ -235,6 +236,7 @@ fn the_tick_starts_a_granted_ready_story_and_skips_a_prepare_only_one_once() {
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();
         let go = new_story(&mut conn, &project.id, &human, "Go");
+        shape_story(&mut conn, &human, &go.id);
         set_story_state(&mut conn, &human, &go.id, StoryState::Ready).unwrap();
         grant_epic(&mut conn, &human, &go.epic_id).unwrap();
         let held = new_story(&mut conn, &project.id, &human, "Prepare only");
@@ -318,6 +320,7 @@ fn a_failing_launch_parks_the_story_once_and_the_next_tick_leaves_it_alone() {
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();
         let story = new_story(&mut conn, &project.id, &human, "Fails to launch");
+        shape_story(&mut conn, &human, &story.id);
         set_story_state(&mut conn, &human, &story.id, StoryState::Ready).unwrap();
         grant_epic(&mut conn, &human, &story.epic_id).unwrap();
         let db = Mutex::new(conn);

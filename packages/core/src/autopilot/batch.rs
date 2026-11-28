@@ -109,6 +109,16 @@ pub trait LandingPort {
     ) -> Result<LaneRead, String> {
         Err("this host cannot read a Risk lane".to_string())
     }
+    /// The project's lane command on a list of paths, run in `repo`: the guess Shaping makes from the
+    /// paths a Story names. A host, or a command, that cannot classify paths fails the read.
+    fn read_paths_lane(
+        &mut self,
+        _repo: &Path,
+        _command: &str,
+        _paths: &[String],
+    ) -> Result<LaneRead, String> {
+        Err("this host cannot classify paths".to_string())
+    }
     /// The request for `branch` and its gate.
     fn read_landing(
         &mut self,

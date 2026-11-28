@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   fleetBlockedQueue,
+  autopilotBand,
   needsYouList,
   fleetList,
   fleetWaitingRounds,
@@ -43,6 +44,12 @@ export function waitingRoundsQueryKey() {
  * the sidebar's project figure share it, so the figure is always the list's length. */
 export function needsYouQueryKey(projectId?: string) {
   return projectId === undefined ? (["needs-you"] as const) : (["needs-you", projectId] as const);
+}
+
+/** One project's Autopilot band (issue #2116), or every project's under the bare prefix. The board's band, the
+ * strip's Autopilot block and each Epic row's "Autopilot on" share it. */
+export function autopilotBandQueryKey(projectId?: string) {
+  return projectId === undefined ? (["autopilot-band"] as const) : (["autopilot-band", projectId] as const);
 }
 
 /** The worktree inventory's query key (plan 10-08). Also app-wide: no project id. */
@@ -111,6 +118,17 @@ export function useNeedsYou(projectId: string | undefined) {
   });
 }
 
+/** One project's Autopilot band: what runs unattended, what is batched, what waits at the Merge gate and what a
+ * red Batch sent back. Rides the fleet's one shared subscription. */
+export function useAutopilotBand(projectId: string | undefined) {
+  useFleetInvalidation();
+  return useQuery({
+    queryKey: autopilotBandQueryKey(projectId ?? ""),
+    queryFn: () => autopilotBand(projectId as string),
+    enabled: Boolean(projectId),
+  });
+}
+
 /** Every listed project's Needs-you list, under the same keys as {@link useNeedsYou}: the sidebar's figures. */
 export function useNeedsYouLists(projectIds: string[]) {
   useFleetInvalidation();
@@ -162,6 +180,8 @@ function startInvalidation(queryClient: QueryClient): () => void {
       // Every Needs-you item changes through a board write (a request raised or answered, a session ending,
       // a hand-off, a Round), each emitting board:changed; an agent's tool calls never change one.
       needsYouQueryKey(),
+      // Autopilot's ticks write the board (a session starts, a Batch forms, a Landing opens) and emit.
+      autopilotBandQueryKey(),
       worktreeInventoryQueryKey(),
     ]);
   };

@@ -24,6 +24,7 @@ use crate::domain::epic::{set_epic_state_in_tx, EpicState};
 use crate::domain::session_policy::parked_reason;
 use crate::domain::shape_check::{shape_check, shape_input_for_story, ShapeCheck, ShapeRefusal};
 use crate::domain::story::{set_story_state_in_tx, stories_in_epic, StoryState};
+use crate::domain::story_spend::{approve_caps_in_tx, story_spend};
 use crate::domain::{now, record_event, EventScope};
 
 /// What the Developer chose on a Story's exception card.
@@ -123,6 +124,15 @@ pub struct ProposalStory {
     pub reasons: Vec<ExceptionReason>,
     pub choice: Option<ProposalChoice>,
     pub taken_by: TakenBy,
+    /// What Shaping expects the Story to cost and the most it may cost; Accept approves the cap.
+    pub spend: ProposalSpend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalSpend {
+    pub line_usd: Option<f64>,
+    pub cap_usd: Option<f64>,
 }
 
 /// The numbers of the verdict line: "Autopilot can take `autopilot` of `total` Stories on its own.
@@ -285,6 +295,7 @@ fn proposal_stories(conn: &Connection, epic_id: &str) -> anyhow::Result<Vec<Prop
             });
         }
         let reasons = exception_reasons(conn, &story.id, prepare_only, &criteria)?;
+        let spend = story_spend(conn, &story.id)?;
         let taken_by = if choice == Some(ProposalChoice::Shaping) || criteria.is_empty() {
             TakenBy::Shaping
         } else if !reasons.is_empty() || choice == Some(ProposalChoice::Owner) {
@@ -303,6 +314,10 @@ fn proposal_stories(conn: &Connection, epic_id: &str) -> anyhow::Result<Vec<Prop
             reasons,
             choice,
             taken_by,
+            spend: ProposalSpend {
+                line_usd: spend.line_usd,
+                cap_usd: spend.cap_usd,
+            },
         });
     }
     let held: BTreeMap<String, (String, bool)> = rows
@@ -612,6 +627,7 @@ pub fn accept_epic_proposal(
         set_story_state_in_tx(&tx, actor_id, &story.id, StoryState::Ready)?;
         ready_story_ids.push(story.id.clone());
     }
+    let capped = approve_caps_in_tx(&tx, &ready_story_ids)?;
     tx.execute(
         "UPDATE stories SET proposal_choice = NULL WHERE epic_id = ?1",
         params![epic_id],
@@ -631,6 +647,7 @@ pub fn accept_epic_proposal(
         "epic.proposal_accepted",
         &serde_json::json!({
             "grant_id": grant.id, "ready": ready_story_ids.len(), "shaping": shaping_story_ids.len(),
+            "caps_approved": capped,
             "label": format!("Accepted Epic {key}: {} Stories Ready", ready_story_ids.len()),
         }),
         &at,

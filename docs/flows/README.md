@@ -25,6 +25,8 @@ Write in ASD-STE100 Simplified Technical English. Cover one flow in each doc.
 | A note the agent never took | [note-undelivered.md](note-undelivered.md) | `packages/desktop/e2e/flows/note-undelivered.spec.ts` |
 | A Quick Story is written and started | [quick-story.md](quick-story.md) | `packages/desktop/e2e/flows/quick-story.spec.ts` |
 | An Epic Proposal is accepted | [epic-proposal.md](epic-proposal.md) | `packages/desktop/e2e/flows/epic-proposal.spec.ts` |
+| Autopilot is withdrawn from an Epic | [autopilot-withdraw.md](autopilot-withdraw.md) | `packages/desktop/e2e/flows/autopilot-withdraw.spec.ts` |
+| Autopilot lands an Epic | [autopilot-epic.md](autopilot-epic.md) | `packages/desktop/e2e/flows/autopilot-epic.spec.ts` |
 
 ## Participants
 

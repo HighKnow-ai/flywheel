@@ -155,27 +155,20 @@ impl LandingPort for GitForgePort {
         head: &str,
     ) -> Result<LaneRead, String> {
         let line = format!("{command} {}", quote(&format!("{base}...{head}")));
-        let run = run_in_shell(&login_shell(), &[], &[], repo, &line, LANE_COMMAND_TIMEOUT)
-            .map_err(|_| "The lane command could not be started.".to_string())?;
-        match run.outcome {
-            ShellOutcome::Exited(Some(0)) => {}
-            ShellOutcome::Exited(code) => {
-                return Err(format!(
-                    "The lane command `{command}` ended with {}. Last line: {}",
-                    code.map_or("a signal".to_string(), |c| format!("exit status {c}")),
-                    last_line(run.output_tail.as_bytes())
-                ))
-            }
-            ShellOutcome::TimedOut => {
-                return Err(format!(
-                    "The lane command `{command}` did not end in {} seconds and was stopped.",
-                    LANE_COMMAND_TIMEOUT.as_secs()
-                ))
-            }
-        }
-        parse_lane(&run.output_tail).ok_or_else(|| {
-            format!("The lane command `{command}` printed no JSON line with a lane.")
-        })
+        run_lane_command(repo, command, &line)
+    }
+
+    /// The command gets `--paths` and the paths after its own text, as `hk adapter lane --paths` takes
+    /// them.
+    fn read_paths_lane(
+        &mut self,
+        repo: &Path,
+        command: &str,
+        paths: &[String],
+    ) -> Result<LaneRead, String> {
+        let quoted: Vec<String> = paths.iter().map(|p| quote(p)).collect();
+        let line = format!("{command} --paths {}", quoted.join(" "));
+        run_lane_command(repo, command, &line)
     }
 
     fn read_landing(
@@ -231,6 +224,30 @@ impl LandingPort for GitForgePort {
             .close_request(forge, repo, branch)
             .map_err(|e| e.to_string())
     }
+}
+
+/// Run a lane command line in `repo` and read its one JSON line.
+fn run_lane_command(repo: &Path, command: &str, line: &str) -> Result<LaneRead, String> {
+    let run = run_in_shell(&login_shell(), &[], &[], repo, line, LANE_COMMAND_TIMEOUT)
+        .map_err(|_| "The lane command could not be started.".to_string())?;
+    match run.outcome {
+        ShellOutcome::Exited(Some(0)) => {}
+        ShellOutcome::Exited(code) => {
+            return Err(format!(
+                "The lane command `{command}` ended with {}. Last line: {}",
+                code.map_or("a signal".to_string(), |c| format!("exit status {c}")),
+                last_line(run.output_tail.as_bytes())
+            ))
+        }
+        ShellOutcome::TimedOut => {
+            return Err(format!(
+                "The lane command `{command}` did not end in {} seconds and was stopped.",
+                LANE_COMMAND_TIMEOUT.as_secs()
+            ))
+        }
+    }
+    parse_lane(&run.output_tail)
+        .ok_or_else(|| format!("The lane command `{command}` printed no JSON line with a lane."))
 }
 
 /// The last line of `output` that is a JSON object with a `lane` of `contained`, `wide` or `one-way`.

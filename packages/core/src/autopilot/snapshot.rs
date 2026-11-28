@@ -16,6 +16,7 @@ use crate::domain::run_ledger::{
     correction_count, handed_off_head, run_of_record, ESCALATION_CORRECTIONS,
 };
 use crate::domain::session_policy::parked_reason;
+use crate::domain::shape_check::{shape_check, shape_input_for_story, ShapeCheck, ShapeRefusal};
 use crate::domain::story::StoryState;
 use crate::domain::story_blockers::start_blocker;
 use crate::domain::story_lane::{effective_lane, lane_settled};
@@ -61,6 +62,25 @@ pub fn load_snapshot_with_remotes(
     conn: &Connection,
     remotes: &HashMap<String, String>,
 ) -> anyhow::Result<Snapshot> {
+    load_snapshot_with(conn, remotes, &HashMap::new())
+}
+
+/// What the Shape check needs about a Ready Story that the board does not hold. A caller learns it
+/// before it takes the board lock: the Context packet needs git, and the forge knows the sub-issues.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ShapeFacts {
+    /// The Context packet's estimated tokens; `None` when none was measured.
+    pub packet_tokens: Option<usize>,
+    pub open_sub_issues: u32,
+}
+
+/// [`load_snapshot_with_remotes`] where `facts` holds the [`ShapeFacts`] of each Ready Story the
+/// Shape check judges. A Story absent from `facts` has the defaults.
+pub fn load_snapshot_with(
+    conn: &Connection,
+    remotes: &HashMap<String, String>,
+    facts: &HashMap<String, ShapeFacts>,
+) -> anyhow::Result<Snapshot> {
     let project_ids: Vec<String> = conn
         .prepare("SELECT id FROM projects WHERE status = 'active' ORDER BY id")?
         .query_map([], |r| r.get(0))?
@@ -90,7 +110,7 @@ pub fn load_snapshot_with_remotes(
             limits,
             stories: corrected_stories(conn, &id)?
                 .into_iter()
-                .chain(ready_stories(conn, &id)?)
+                .chain(ready_stories(conn, &id, facts)?)
                 .chain(in_review_stories(conn, &id)?)
                 .collect(),
             landing: landing_kind(conn, &id, remotes.get(&id).map(String::as_str)),
@@ -112,7 +132,11 @@ pub fn load_snapshot_with_remotes(
     })
 }
 
-fn ready_stories(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<StoryView>> {
+fn ready_stories(
+    conn: &Connection,
+    project_id: &str,
+    facts: &HashMap<String, ShapeFacts>,
+) -> anyhow::Result<Vec<StoryView>> {
     let mut stmt = conn.prepare(
         "SELECT s.id, s.prepare_only, \
                 EXISTS (SELECT 1 FROM grants g WHERE g.epic_id = s.epic_id AND g.withdrawn_at IS NULL) \
@@ -132,7 +156,10 @@ fn ready_stories(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<Stor
         .map(|(id, prepare_only, granted)| {
             // A Story with no grant is never started, so nothing needs asking about it.
             let blocked = if granted && !prepare_only {
-                start_obstacle(conn, &id)?
+                match start_obstacle(conn, &id)? {
+                    Some(reason) => Some(reason),
+                    None => shape_refusal(conn, &id, facts.get(&id).copied().unwrap_or_default())?,
+                }
             } else {
                 None
             };
@@ -148,6 +175,74 @@ fn ready_stories(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<Stor
             })
         })
         .collect()
+}
+
+/// The Ready Stories of an Epic that holds a live grant: the Stories whose Context packet a tick
+/// measures before it takes the snapshot.
+pub fn granted_ready_ids(conn: &Connection) -> anyhow::Result<Vec<String>> {
+    conn.prepare(
+        "SELECT s.id FROM stories s JOIN projects p ON p.id = s.project_id \
+         WHERE s.state = 'ready' AND p.status = 'active' AND s.prepare_only = 0 \
+           AND EXISTS (SELECT 1 FROM grants g WHERE g.epic_id = s.epic_id AND g.withdrawn_at IS NULL) \
+         ORDER BY s.id",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect::<Result<_, _>>()
+    .context("failed to read the granted Ready Stories")
+}
+
+/// The Context packet's estimated tokens of each Story, read on a connection of its own to the
+/// database at `path`. A Story whose packet cannot be built has no entry.
+pub fn measure_packets(path: &str, story_ids: &[String]) -> HashMap<String, ShapeFacts> {
+    let mut sizes = HashMap::new();
+    if path.is_empty() || story_ids.is_empty() {
+        return sizes;
+    }
+    let side = match Connection::open(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|c| crate::db::apply_pragmas(&c).map(|()| c))
+    {
+        Ok(side) => side,
+        Err(e) => {
+            eprintln!("autopilot: failed to open a connection to measure packets: {e:#}");
+            return sizes;
+        }
+    };
+    for id in story_ids {
+        if let Ok(size) = crate::context_packet::context_packet_size(&side, id) {
+            sizes.insert(
+                id.clone(),
+                ShapeFacts {
+                    packet_tokens: Some(size.approx_tokens),
+                    open_sub_issues: 0,
+                },
+            );
+        }
+    }
+    sizes
+}
+
+/// What the Shape check refuses in the Ready Story, as one sentence, or `None` when it passes. The
+/// plan skips a refused Story with this reason.
+fn shape_refusal(
+    conn: &Connection,
+    story_id: &str,
+    facts: ShapeFacts,
+) -> anyhow::Result<Option<String>> {
+    let mut input = shape_input_for_story(conn, story_id)?;
+    input.packet_tokens = facts.packet_tokens;
+    input.open_sub_issues = facts.open_sub_issues;
+    Ok(match shape_check(&input) {
+        ShapeCheck::Pass => None,
+        ShapeCheck::Refused(reasons) => Some(format!(
+            "the Shape check refuses it: {}",
+            reasons
+                .iter()
+                .map(ShapeRefusal::words)
+                .collect::<Vec<_>>()
+                .join(" ")
+        )),
+    })
 }
 
 /// What stops a start of the Story now: escalated, parked, or blocked.

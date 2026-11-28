@@ -8,6 +8,8 @@
 //!   the request.
 //! - [`red_batch`]: what a red Merge gate of a Batch asks for, and the acts it takes.
 //! - [`lane`]: the landing check that reads a Story's Risk lane from its real diff.
+//! - [`shaping_lane`]: the guess at a Story's Risk lane from the paths it names, made before the landing
+//!   check reads the real diff.
 //! - [`landing_port`]: the real git, forge and shell behind [`batch::LandingPort`].
 //! - [`apply`]: the write of each [`rules::Action`], and the tick that runs plan then apply.
 
@@ -17,4 +19,5 @@ pub mod landing_port;
 pub mod lane;
 pub mod red_batch;
 pub mod rules;
+pub mod shaping_lane;
 pub mod snapshot;

@@ -255,6 +255,25 @@ pub fn park_story_for_failed_launch(
     Ok(true)
 }
 
+/// Park the Story of `session_id` because its spend passed the cap: spending past it is a Gated
+/// action, and an unattended session never spends on. A Story already Parked keeps its first reason.
+pub(crate) fn park_story_for_spend(
+    tx: &Transaction,
+    story_id: &str,
+    session_id: &str,
+    reason: &str,
+) -> anyhow::Result<()> {
+    if parked_reason(tx, story_id)?.is_some() {
+        return Ok(());
+    }
+    let project_id: String = tx.query_row(
+        "SELECT project_id FROM stories WHERE id = ?1",
+        params![story_id],
+        |r| r.get(0),
+    )?;
+    write_parked(tx, story_id, &project_id, reason, Some(session_id))
+}
+
 fn write_parked(
     tx: &Transaction,
     story_id: &str,

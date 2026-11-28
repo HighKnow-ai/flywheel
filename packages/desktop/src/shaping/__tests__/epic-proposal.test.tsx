@@ -35,6 +35,7 @@ function story(key: string, extra: Partial<ProposalStoryDto> = {}): ProposalStor
     reasons: [],
     choice: null,
     takenBy: "autopilot",
+    spend: { lineUsd: null, capUsd: null },
     ...extra,
   };
 }
@@ -89,6 +90,20 @@ beforeEach(() => {
 });
 
 describe("the Epic Proposal view", () => {
+  it("shows each Story's spend line and cap in the table, and says so when a Story has no cap", () => {
+    const capped = story("FLY-6", { spend: { lineUsd: 2, capUsd: 8 } });
+    const noLine = story("FLY-7", { spend: { lineUsd: null, capUsd: 3.5 } });
+    renderView(
+      proposal({ stories: [capped, noLine, clean], exceptions: [], waves: [[capped.id, noLine.id, clean.id]] }),
+    );
+
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(screen.getByRole("columnheader", { name: "Spend" })).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent("$2.00 of $8.00 cap");
+    expect(rows[2]).toHaveTextContent("No line of $3.50 cap");
+    expect(rows[3]).toHaveTextContent("No cap");
+  });
+
   it("leads with the verdict, then a card per exception, then the Stories and the waves", () => {
     renderView();
     const verdict = screen.getByRole("heading", { level: 2 });

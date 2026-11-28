@@ -70,6 +70,7 @@ const TRACE_ARM_TICK: &str = "__trace_arm_tick";
 /// a diagram fails the flow, so a new command is classified on purpose, not by accident.
 const READ_ONLY: &[&str] = &[
     "actor_list",
+    "autopilot_band",
     "backend_capability_probe",
     "board_blocked_summary",
     "board_recovery_summary",
@@ -124,6 +125,7 @@ const READ_ONLY: &[&str] = &[
     "story_notes",
     "story_review",
     "story_session_summaries",
+    "story_spend_get",
     "story_stopped",
     "task_list",
     "worktree_inventory",

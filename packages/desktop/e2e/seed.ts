@@ -257,3 +257,52 @@ export async function seedEpicProposalBoard(core: Core): Promise<Board & { stori
   await core.call("epic_proposal_submit", { epicId: epic.id });
   return { ...base, epicId: epic.id, epicKey: epic.key ?? "", stories };
 }
+
+/**
+ * An Epic under Autopilot: the Epic Proposal board, accepted, so the Epic holds one live grant and two of its
+ * three Stories are Ready.
+ */
+export async function seedAutopilotEpicBoard(core: Core): Promise<Board & { stories: Id[] }> {
+  const board = await seedEpicProposalBoard(core);
+  const reporter = board.stories[1];
+  if (reporter) await core.call("epic_proposal_choose", { storyId: reporter.id, choice: "shaping" });
+  await core.call("epic_proposal_accept", { epicId: board.epicId });
+  return board;
+}
+
+/**
+ * The Autopilot flow's board: a project that lands by pull request on GitHub, and two Epics in Shaping, each handed
+ * over with `epic_proposal_submit`. Each Epic has four Stories with one criterion, one Check that passes and one open
+ * Task, so an agent that commits and hands off passes. Four Stories close a Batch at once.
+ */
+export async function seedAutopilotBoard(core: Core): Promise<{
+  projectId: string;
+  epics: { id: string; key: string; title: string; stories: { id: string; key: string }[] }[];
+}> {
+  const base = await project(core);
+  await core.call("project_landing_set", {
+    projectId: base.projectId,
+    mode: "pull_request",
+    command: null,
+    forge: "github",
+    method: "squash",
+  });
+  const epics = [];
+  for (const [title, names] of [
+    ["Parse a file", ["Lexer", "Parser", "Printer", "Walker"]],
+    ["Report an error", ["Line", "Column", "Hint", "Colour"]],
+  ] as const) {
+    const epic = await core.call<Id>("epic_create", { milestoneId: base.milestoneId, title });
+    const stories: { id: string; key: string }[] = [];
+    for (const name of names) {
+      const story = await core.call<Id>("story_create", { epicId: epic.id, title: name });
+      const criterion = await core.call<Id>("criterion_create", { storyId: story.id, statement: `${name} works` });
+      await core.call("check_set", { criterionId: criterion.id, command: "true" });
+      await core.call("task_add", { storyId: story.id, title: `Write ${name}` });
+      stories.push({ id: story.id, key: story.key ?? "" });
+    }
+    await core.call("epic_proposal_submit", { epicId: epic.id });
+    epics.push({ id: epic.id, key: epic.key ?? "", title, stories });
+  }
+  return { projectId: base.projectId, epics };
+}

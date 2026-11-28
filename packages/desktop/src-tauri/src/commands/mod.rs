@@ -9,6 +9,7 @@
 //! (Acceptance criteria and their Checks), `task` (the Story checklist) and `proposal`.
 
 pub mod actor;
+pub mod autopilot_band;
 pub mod criterion;
 // Development builds only (issue #786): a release build compiles no Environment picker.
 #[cfg(debug_assertions)]
@@ -35,6 +36,7 @@ pub mod shaping;
 pub mod steer;
 pub mod story;
 pub mod story_blockers;
+pub mod story_spend;
 pub mod task;
 pub mod worktree_open;
 

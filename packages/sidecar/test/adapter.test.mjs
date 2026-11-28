@@ -75,6 +75,13 @@ test("buildClaudeArgv passes the launch policy's allowed and refused tools, each
   assert.ok(!shaping.includes("--permission-prompt-tool"), "no prompt tool was given, so none is wired");
 });
 
+test("buildClaudeArgv passes the Story's remaining spend as --max-budget-usd, and no flag without one", () => {
+  const capped = buildClaudeArgv({ prompt: "p", permissionMode: "acceptEdits", maxBudgetUsd: 6.5 });
+  assert.equal(capped[capped.indexOf("--max-budget-usd") + 1], "6.5");
+  assert.ok(!buildClaudeArgv({ prompt: "p", permissionMode: "acceptEdits" }).includes("--max-budget-usd"));
+  assert.ok(!buildClaudeArgv({ prompt: "p", permissionMode: "acceptEdits", maxBudgetUsd: 0 }).includes("--max-budget-usd"));
+});
+
 test("buildClaudeArgv always pairs --output-format stream-json with --verbose (G-02-2)", () => {
   // claude 2.1.236: "When using --print, --output-format=stream-json requires --verbose".
   // Without it the CLI exits 1 at argument validation, having emitted nothing, and the session

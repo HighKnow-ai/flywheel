@@ -90,6 +90,18 @@ fn run_cold_tick(app: &AppHandle) {
     emit_git_facts_changed(app, changed);
 }
 
+/// The environment variable that sets the period of Autopilot's tick, in milliseconds. An end-to-end
+/// flow sets it so a whole Epic lands in seconds. A value that is not a positive number is ignored.
+pub const AUTOPILOT_TICK_MS_VAR: &str = "FLYWHEEL_AUTOPILOT_TICK_MS";
+
+/// The period of Autopilot's tick: the cold tier's, unless `value` (the variable) names another.
+fn autopilot_period(value: Option<&str>) -> Duration {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map_or(Duration::from_secs(COLD_TICK_SECS), Duration::from_millis)
+}
+
 /// Autopilot's tick (ADR 50), on the cold tier's cadence: plan, then apply. It holds the board
 /// mutex for database work only; a launch runs on a side connection under the Story's work lock.
 fn run_autopilot_tick(app: &AppHandle) {
@@ -218,7 +230,7 @@ pub fn start_git_truth_scheduler(app: AppHandle) {
     let autopilot_app = app.clone();
     spawn_every_from_start(
         "autopilot",
-        Duration::from_secs(COLD_TICK_SECS),
+        autopilot_period(std::env::var(AUTOPILOT_TICK_MS_VAR).ok().as_deref()),
         move || run_autopilot_tick(&autopilot_app),
     );
 
@@ -239,6 +251,19 @@ mod tests {
     use super::*;
 
     const PERIOD: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn autopilot_ticks_on_the_cold_cadence_unless_the_variable_names_a_period() {
+        assert_eq!(autopilot_period(None), Duration::from_secs(COLD_TICK_SECS));
+        assert_eq!(autopilot_period(Some("250")), Duration::from_millis(250));
+        for ignored in ["", "0", "-5", "soon"] {
+            assert_eq!(
+                autopilot_period(Some(ignored)),
+                Duration::from_secs(COLD_TICK_SECS),
+                "{ignored:?}"
+            );
+        }
+    }
 
     /// Let the loop task and the task it spawns for each run both finish what they can do now.
     async fn settle() {

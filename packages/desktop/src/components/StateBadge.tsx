@@ -47,6 +47,11 @@ export const STATE_VOCABULARY = {
   escalated: { tone: "destructive", icon: "OctagonAlert", label: "Escalated" },
   parked: { tone: "neutral", icon: "CircleParking", label: "Parked" },
   yours: { tone: "neutral", icon: "UserRound", label: "Yours" },
+  // The Autopilot band's stages (issue #2116). All neutral: a Batched, gated or Returned Story holds no live
+  // session, and Autopilot never uses yellow.
+  batched: { tone: "neutral", icon: "Layers", label: "Batched" },
+  at_gate: { tone: "neutral", icon: "GitMerge", label: "At Merge gate" },
+  returned: { tone: "neutral", icon: "RotateCcw", label: "Returned" },
   // An Epic's open Round with no live shaping session (issue #124): it waits on a decision about future
   // work, not on an answer a live agent is held on, so it is neutral, never yellow.
   round_waiting: { tone: "neutral", icon: "CircleDashed", label: "Shaping Round waiting" },

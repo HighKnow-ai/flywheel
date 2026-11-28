@@ -6,7 +6,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use common::{new_story, seeded_git_project, with_scratch_worktree_root};
+use common::{new_story, seeded_git_project, shape_story, with_scratch_worktree_root};
 use flywheel_core::autopilot::apply::{tick, Host};
 use flywheel_core::autopilot::rules::Limits;
 use flywheel_core::autopilot::snapshot::load_snapshot;
@@ -105,6 +105,7 @@ fn a_paused_project_starts_nothing_and_leaves_its_running_session_alone() {
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();
         let running = new_story(&mut conn, &project.id, &human, "Running");
+        shape_story(&mut conn, &human, &running.id);
         set_story_state(&mut conn, &human, &running.id, StoryState::Ready).unwrap();
         grant_epic(&mut conn, &human, &running.epic_id).unwrap();
         let db = Mutex::new(conn);
@@ -114,6 +115,7 @@ fn a_paused_project_starts_nothing_and_leaves_its_running_session_alone() {
         let mut conn = db.lock().unwrap();
         assert_eq!(state_of(&conn, &running.id), "running");
         let waiting = create_story(&mut conn, &human, &running.epic_id, "Waiting").unwrap();
+        shape_story(&mut conn, &human, &waiting.id);
         set_story_state(&mut conn, &human, &waiting.id, StoryState::Ready).unwrap();
         pause_project(&mut conn, &human, &project.id).unwrap();
         drop(conn);
@@ -152,6 +154,7 @@ fn after_withdraw_the_next_tick_starts_nothing_of_the_epic_and_its_session_runs_
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();
         let running = new_story(&mut conn, &project.id, &human, "Running");
+        shape_story(&mut conn, &human, &running.id);
         set_story_state(&mut conn, &human, &running.id, StoryState::Ready).unwrap();
         grant_epic(&mut conn, &human, &running.epic_id).unwrap();
         let db = Mutex::new(conn);
@@ -160,6 +163,7 @@ fn after_withdraw_the_next_tick_starts_nothing_of_the_epic_and_its_session_runs_
 
         let mut conn = db.lock().unwrap();
         let waiting = create_story(&mut conn, &human, &running.epic_id, "Waiting").unwrap();
+        shape_story(&mut conn, &human, &waiting.id);
         set_story_state(&mut conn, &human, &waiting.id, StoryState::Ready).unwrap();
         withdraw_grant(&mut conn, &human, &running.epic_id).unwrap();
         drop(conn);
@@ -242,6 +246,7 @@ fn a_pause_set_after_the_plan_read_the_board_skips_the_start() {
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();
         let story = new_story(&mut conn, &project.id, &human, "Planned, then paused");
+        shape_story(&mut conn, &human, &story.id);
         set_story_state(&mut conn, &human, &story.id, StoryState::Ready).unwrap();
         grant_epic(&mut conn, &human, &story.epic_id).unwrap();
         let db_path = conn.path().unwrap().to_string();

@@ -39,6 +39,7 @@ import { WriteStoryDialog } from "./WriteStoryDialog";
 import { ReviewCard } from "../review/ReviewCard";
 import { MoveToEpicControl } from "./MoveToEpic";
 import { LandingPanel } from "./LandingPanel";
+import { SpendPanel } from "./SpendPanel";
 import { ReadError } from "../components/ReadError";
 import { StateBadge } from "../components/StateBadge";
 import { StoryKey } from "../components/StoryKey";
@@ -518,6 +519,8 @@ function StoryBody({ projectId, story }: { projectId: string; story: StoryDto })
         storyKey={story.key}
         live={story.state === "running" && !stopped}
       />
+
+      <SpendPanel projectId={projectId} story={story} />
 
       <LandingPanel projectId={projectId} story={story} />
 

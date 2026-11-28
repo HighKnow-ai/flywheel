@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 /// same diff as any intended change to the roster.
 const ROSTER: &[&str] = &[
     "actor::actor_list",
+    "autopilot_band::autopilot_band",
     "criterion::check_remove",
     "criterion::check_set",
     "criterion::criterion_accept",
@@ -164,6 +165,8 @@ const ROSTER: &[&str] = &[
     "story_blockers::story_blocker_add",
     "story_blockers::story_blocker_remove",
     "story_blockers::story_not_before_set",
+    "story_spend::story_spend_get",
+    "story_spend::story_spend_set",
     "task::task_add",
     "task::task_list",
     "task::task_move",

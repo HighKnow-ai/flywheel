@@ -519,6 +519,7 @@ fn close_session_in_tx(
         params![status.as_str(), cost_usd, tokens_in, tokens_out, now, run_id],
     )
     .context("failed to close the session")?;
+    crate::domain::story_spend::record_session_spend(tx, run_id)?;
 
     let sequence = next_sequence(tx, &project_id, "local")?;
     let payload = serde_json::json!({
@@ -711,7 +712,8 @@ pub fn apply_session_closed(
             return Ok(SessionClosedOutcome::AlreadyTerminal);
         }
 
-        conn.execute(
+        let tx = conn.transaction()?;
+        tx.execute(
             "UPDATE sessions SET
                 cost_usd = COALESCE(cost_usd, ?1),
                 tokens_in = COALESCE(tokens_in, ?2),
@@ -720,6 +722,9 @@ pub fn apply_session_closed(
             params![cost_usd, tokens_in, tokens_out, run_id],
         )
         .context("failed to backfill terminal session figures")?;
+        crate::domain::story_spend::record_session_spend(&tx, run_id)?;
+        tx.commit()
+            .context("failed to commit the backfill of terminal session figures")?;
         return Ok(SessionClosedOutcome::BackfilledTerminal);
     }
 

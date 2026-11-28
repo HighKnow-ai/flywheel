@@ -43,6 +43,7 @@ const EMITTING_FILES: &[&str] = &[
     "src/commands/steer.rs",
     "src/commands/story.rs",
     "src/commands/story_blockers.rs",
+    "src/commands/story_spend.rs",
     "src/commands/task.rs",
     "src/scheduler.rs",
     "src/sidecar.rs",

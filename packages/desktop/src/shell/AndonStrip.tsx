@@ -34,6 +34,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/Button";
 import { Tooltip, TooltipContent, TooltipTrigger, cn } from "@highknow/design";
 import { Activity, ChevronRight, CirclePause, Hand, LoaderCircle } from "lucide-react";
+import { AutopilotStripBlock } from "../autopilot/AutopilotStripBlock";
 import { storyStopped, type FleetRowDto, type ShapingFleetRowDto, type WaitingRoundDto } from "../adapters/tauri";
 import { endingWords } from "../board/StoryControls";
 import { useFleet, useWaitingRounds } from "../fleet/useFleet";
@@ -368,7 +369,7 @@ export function Lamp({ lamp, current, now }: { lamp: LampData; current: boolean;
   );
 }
 
-export function AndonStrip() {
+export function AndonStrip({ projectId, projectName }: { projectId?: string; projectName?: string } = {}) {
   const fleet = useFleet().data;
   const rows = fleet?.rows ?? [];
   const shaping = fleet?.shapingRows ?? [];
@@ -480,6 +481,7 @@ export function AndonStrip() {
           </>
         )}
       </div>
+      {projectId && <AutopilotStripBlock projectId={projectId} {...(projectName ? { projectName } : {})} />}
       <Button
         variant="ghost"
         aria-label="Open All agents"

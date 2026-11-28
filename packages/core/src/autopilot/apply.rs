@@ -15,7 +15,10 @@ use super::batch::{self, LandingPort};
 use super::lane;
 use super::red_batch;
 use super::rules::{plan, Action, Limits, PAUSED_REASON};
-use super::snapshot::{active_repos, any_live_grant, load_snapshot_with_remotes};
+use super::shaping_lane;
+use super::snapshot::{
+    active_repos, any_live_grant, granted_ready_ids, load_snapshot_with, measure_packets,
+};
 use crate::domain::authority::AUTOPILOT_ACTOR_ID;
 use crate::domain::run_ledger::{append_run, NewRun, RunKind, Subject};
 use crate::domain::session_policy::park_story_for_failed_launch;
@@ -182,12 +185,17 @@ pub fn tick(db: &Mutex<Connection>, host: &impl Host, limits: &Limits, now: Time
     // The lane command runs here too, for each Story In review whose diff it has not read.
     let mut remotes = HashMap::new();
     let mut lane_reads = Vec::new();
+    let mut guesses = Vec::new();
     if let Some(port) = port.as_mut() {
-        let (repos, candidates) = match board(db) {
+        let (repos, candidates, guessing) = match board(db) {
             Some(conn) => (
                 active_repos(&conn).unwrap_or_default(),
                 lane::candidates(&conn).unwrap_or_else(|e| {
                     eprintln!("autopilot: failed to look for Stories to classify: {e:#}");
+                    Vec::new()
+                }),
+                shaping_lane::candidates(&conn).unwrap_or_else(|e| {
+                    eprintln!("autopilot: failed to look for Stories to guess: {e:#}");
                     Vec::new()
                 }),
             ),
@@ -199,7 +207,20 @@ pub fn tick(db: &Mutex<Connection>, host: &impl Host, limits: &Limits, now: Time
             }
         }
         lane_reads = lane::read_lanes(port.as_mut(), candidates);
+        guesses = shaping_lane::read_guesses(port.as_mut(), guessing);
     }
+
+    // The Context packet of each granted Ready Story needs git, so it is measured here too.
+    let facts = {
+        let (ids, path) = match board(db) {
+            Some(conn) => (
+                granted_ready_ids(&conn).unwrap_or_default(),
+                conn.path().map(str::to_string),
+            ),
+            None => return notices,
+        };
+        measure_packets(path.as_deref().unwrap_or_default(), &ids)
+    };
 
     // Phase one, under the lock: the snapshot, the Landings to watch, and where the database file is.
     let (snapshot, watches, solos, path) = {
@@ -207,6 +228,7 @@ pub fn tick(db: &Mutex<Connection>, host: &impl Host, limits: &Limits, now: Time
             return notices;
         };
         notices.extend(lane::store_lanes(&mut conn, lane_reads));
+        notices.extend(shaping_lane::store_guesses(&mut conn, guesses));
         let granted = match any_live_grant(&conn) {
             Ok(granted) => granted,
             Err(e) => {
@@ -215,7 +237,7 @@ pub fn tick(db: &Mutex<Connection>, host: &impl Host, limits: &Limits, now: Time
             }
         };
         let snapshot = if granted {
-            match load_snapshot_with_remotes(&conn, &remotes) {
+            match load_snapshot_with(&conn, &remotes, &facts) {
                 Ok(snapshot) => Some(snapshot),
                 Err(e) => {
                     eprintln!("autopilot: failed to read the board: {e:#}");

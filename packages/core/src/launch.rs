@@ -378,6 +378,14 @@ pub fn prepare_launch_in(
     // Resolve the credential BEFORE any session/worktree state is created (D-39, T-02-42): a
     // missing API key must never leave behind a `running` row and a worktree nothing spawns into.
     // `repo_path` keys the per-repository spawn floor (D-52).
+    if mode == Mode::Unattended {
+        if let Some(why) = crate::domain::story_spend::remaining(conn, story_id)
+            .map_err(|e| e.to_string())?
+            .words()
+        {
+            return Err(format!("Autopilot starts nothing on it: {why}"));
+        }
+    }
     let (project_id, repo_path): (String, String) = conn
         .query_row(
             "SELECT stories.project_id, projects.repo_path
@@ -456,7 +464,12 @@ pub fn spawn_prepared_run(
         outcome.branch.clone(),
     );
 
-    let request = spawn_request(outcome, &env, kind);
+    let mut request = spawn_request(outcome, &env, kind);
+    if let Some(budget) = crate::domain::story_spend::session_budget(conn, &outcome.run_id)
+        .map_err(|e| fail_launch(conn, &outcome.run_id, e.to_string()))?
+    {
+        request["maxBudgetUsd"] = serde_json::json!(budget);
+    }
     port.send(repo_path, &request)
         .map_err(|why| fail_launch(conn, &outcome.run_id, why))
 }

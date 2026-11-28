@@ -60,6 +60,7 @@ fn migration_source_list() -> Vec<&'static str> {
         include_str!("migrations/0030_autopilot_pause.sql"),
         include_str!("migrations/0031_red_batch.sql"),
         include_str!("migrations/0032_story_lanes.sql"),
+        include_str!("migrations/0033_story_spend.sql"),
     ]
 }
 

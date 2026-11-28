@@ -59,6 +59,8 @@ import { MilestoneHeader, useMilestoneProgress } from "./MilestoneHeader";
 import { EPIC_HEADER_GRID, EpicHeaderActions, EpicProgress } from "./EpicProgress";
 import { RoadmapStrip, useMilestoneSelection, useRoadmap } from "./RoadmapStrip";
 import { EpicShapingControl } from "./EpicShapingControl";
+import { AutopilotBand } from "../autopilot/AutopilotBand";
+import { EpicAutopilot } from "../autopilot/EpicAutopilot";
 import { SinceYouLastLooked } from "./SinceYouLastLooked";
 import { ConfirmExitTest, ConfirmExitTestOutcome, epicExitTestConfirmable } from "./ConfirmExitTest";
 import type { EpicProgressDto } from "../adapters/tauri";
@@ -118,6 +120,7 @@ export function StoryBoard({ projectId, projectName }: StoryBoardProps) {
           <div className={wide ? "grid grid-cols-[400px_minmax(0,1fr)] items-start gap-5" : "contents"}>
             {wide && <NeedsYouColumn projectId={projectId} />}
             <div className={wide ? "flex min-w-0 flex-col gap-4" : "contents"}>
+              <AutopilotBand projectId={projectId} projectName={projectName} />
               <SinceYouLastLooked projectId={projectId} />
               <StoryRoster projectId={projectId} selection={selection} scrollElement={scrollElement} />
             </div>
@@ -616,6 +619,7 @@ function EpicCard({
   // Confirm exit test.
   const actions = epic && (
     <>
+      <EpicAutopilot projectId={projectId} epic={epic} />
       {progress && <ProposalsMarker projectId={projectId} epic={epic} count={progress.proposals ?? 0} />}
       <AddStoryToEpic projectId={projectId} epic={epic} />
       <EpicHeadingAction projectId={projectId} group={group} />

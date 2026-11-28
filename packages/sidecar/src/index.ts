@@ -21,6 +21,7 @@ interface SpawnRequest {
   permissionMode: string;
   allowedTools?: string[];
   disallowedTools?: string[];
+  maxBudgetUsd?: number;
   permissionPrompt?: boolean;
   sessionKind?: "story" | "shaping";
   env?: Record<string, string>;
@@ -180,6 +181,7 @@ async function handleRequest(request: SidecarRequest): Promise<void> {
           permissionMode: request.permissionMode,
           allowedTools: request.allowedTools,
           disallowedTools: request.disallowedTools,
+          maxBudgetUsd: request.maxBudgetUsd,
           permissionPrompt: request.permissionPrompt,
           sessionKind: request.sessionKind,
           env: request.env,

@@ -107,6 +107,22 @@ export function ExceptionCard({
   );
 }
 
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** The Story's spend line and its cap; Accept approves the cap. */
+function SpendLine({ spend }: { spend: ProposalStoryDto["spend"] }) {
+  if (spend.capUsd === null) {
+    return <span className="text-muted-foreground">No cap</span>;
+  }
+  return (
+    <span>
+      {spend.lineUsd === null ? "No line" : usd(spend.lineUsd)}
+      <span className="text-muted-foreground"> of </span>
+      {usd(spend.capUsd)} cap
+    </span>
+  );
+}
+
 function StoryRow({ story }: { story: ProposalStoryDto }) {
   const [open, setOpen] = useState(false);
   const missing = story.checks < story.criteria.length;
@@ -132,13 +148,16 @@ function StoryRow({ story }: { story: ProposalStoryDto }) {
         <td className={cn("px-3 py-2 tabular-nums", missing && "font-semibold text-destructive-text")}>
           {story.checks}/{story.criteria.length}
         </td>
+        <td className="px-3 py-2 tabular-nums">
+          <SpendLine spend={story.spend} />
+        </td>
         <td className="px-3 py-2">
           <TakenBy by={story.takenBy} />
         </td>
       </tr>
       {open && (
         <tr className="bg-muted">
-          <td colSpan={4} className="px-10 py-2">
+          <td colSpan={5} className="px-10 py-2">
             <ul className="m-0 grid list-none gap-1.5 p-0">
               {story.criteria.map((c) => (
                 <li key={c.id} className="grid gap-0.5">
@@ -170,6 +189,7 @@ export function StoryTable({ stories }: { stories: ProposalStoryDto[] }) {
             <th className="px-3 py-2 font-semibold">Story</th>
             <th className="px-3 py-2 font-semibold">Wave</th>
             <th className="px-3 py-2 font-semibold">Checks</th>
+            <th className="px-3 py-2 font-semibold">Spend</th>
             <th className="px-3 py-2 font-semibold">Who</th>
           </tr>
         </thead>

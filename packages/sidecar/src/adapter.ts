@@ -416,6 +416,8 @@ export interface StartSessionOptions {
   allowedTools?: string[] | undefined;
   /** Tools refused without asking (`--disallowedTools`). */
   disallowedTools?: string[] | undefined;
+  /** What the Story's spend cap has left (`--max-budget-usd`), for an unattended session. */
+  maxBudgetUsd?: number | undefined;
   /** `false` when the session must never raise a permission request (a shaping session): the
    * permission-prompt tool is not wired, so whatever the mode does not allow is refused. Omitted
    * means `true`. */

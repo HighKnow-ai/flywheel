@@ -96,3 +96,17 @@ pub fn new_story(
         .expect("create_epic should succeed");
     story::create_story(conn, actor_id, &e.id, title).expect("create_story should succeed")
 }
+
+/// Give the Story the one criterion and Check the Shape check asks of a Ready Story.
+#[allow(dead_code)]
+pub fn shape_story(conn: &mut Connection, actor_id: &str, story_id: &str) {
+    let criterion = flywheel_core::domain::acceptance_criterion::create_criterion(
+        conn,
+        actor_id,
+        story_id,
+        "It works.",
+    )
+    .expect("create_criterion should succeed");
+    flywheel_core::domain::check::set_check(conn, actor_id, &criterion.id, "true", None)
+        .expect("set_check should succeed");
+}

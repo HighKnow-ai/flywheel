@@ -273,7 +273,8 @@ function commitFile({ path: file, content }) {
  * `runs_after`, as an agent reads it off the first call's answer); a dotted `<field>` reads into the answer
  * (`{{result:task_add:tasks.0.task_id}}`). Each call prints a `board_call_result` line
  * `{name, isError, text}`; a skipped step prints `board_call_skipped`. A `{ commit: { path, content } }`
- * step, under the same `when`/`unless`, commits a file between two calls (`commitFile`, issue #169). A
+ * step, under the same `when`/`unless`, commits a file between two calls (`commitFile`, issue #169); its
+ * `path` and `content` take the same `{{prompt:..}}` placeholders. A
  * `{ run: [program, ...args] }` step runs a shell command and prints a `fake_run` line `{argv, status, stderr}`.
  */
 async function runBoardScript(steps) {
@@ -315,7 +316,11 @@ async function runBoardScript(steps) {
         continue;
       }
       if (step.commit) {
-        commitFile(step.commit);
+        try {
+          commitFile(resolve(step.commit));
+        } catch (err) {
+          printLine({ type: "board_call_unresolved", name: "commit", error: String(err) });
+        }
         continue;
       }
       if (step.run) {

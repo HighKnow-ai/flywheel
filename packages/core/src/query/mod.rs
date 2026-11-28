@@ -64,6 +64,7 @@ macro_rules! can_make_ready {
 }
 pub(crate) use can_make_ready;
 
+pub mod autopilot_band;
 pub mod events;
 pub mod fleet;
 pub mod needs_you;

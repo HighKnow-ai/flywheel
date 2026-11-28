@@ -275,6 +275,9 @@ export function buildClaudeArgv(options: {
   allowedTools?: string[] | undefined;
   /** `--disallowedTools`, joined the same way. */
   disallowedTools?: string[] | undefined;
+  /** `--max-budget-usd`: what the Story's spend cap has left, set by the Rust core for an unattended
+   * session. Omitted, the flag is left out. */
+  maxBudgetUsd?: number | undefined;
   permissionPromptToolName?: string | undefined;
   mcpConfig?: string | undefined;
   settingsPath?: string | undefined;
@@ -301,6 +304,9 @@ export function buildClaudeArgv(options: {
   }
   if (options.disallowedTools && options.disallowedTools.length > 0) {
     argv.push("--disallowedTools", options.disallowedTools.join(","));
+  }
+  if (options.maxBudgetUsd !== undefined && Number.isFinite(options.maxBudgetUsd) && options.maxBudgetUsd > 0) {
+    argv.push("--max-budget-usd", String(options.maxBudgetUsd));
   }
   if (options.mcpConfig) {
     pushBoardServerFlags(argv, options.mcpConfig, options.permissionPromptToolName);
@@ -1316,6 +1322,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       permissionMode: options.permissionMode,
       allowedTools: options.allowedTools,
       disallowedTools: options.disallowedTools,
+      maxBudgetUsd: options.maxBudgetUsd,
       permissionPromptToolName: raisesRequests ? PERMISSION_TOOL_NAME : undefined,
       mcpConfig,
       settingsPath,

@@ -1371,6 +1371,8 @@ export interface ProposalStoryDto {
   reasons: ProposalExceptionReasonDto[];
   choice: ProposalChoiceDto | null;
   takenBy: ProposalTakenByDto;
+  /** What Shaping expects the Story to cost and the most it may cost (#2117); Accept approves the cap. */
+  spend: { lineUsd: number | null; capUsd: number | null };
 }
 
 /** The Epic Proposal read model (`epic_proposal_get`): the verdict numbers, the exception cards first, every
@@ -1414,6 +1416,23 @@ export async function epicProposalSendBack(epicId: string, note: string): Promis
 /** Settle one Story's exception card, or clear it with `null`. */
 export async function epicProposalChoose(storyId: string, choice: ProposalChoiceDto | null): Promise<void> {
   return invokeCommand<void>("epic_proposal_choose", { storyId, choice });
+}
+
+/** A Story's spend line and cap (`domain::story_spend::StorySpend`); the Epic's Accept approves the cap. */
+export interface StorySpendDto {
+  lineUsd: number | null;
+  capUsd: number | null;
+  capApproved: boolean;
+}
+
+export async function storySpendGet(storyId: string): Promise<StorySpendDto> {
+  return invokeCommand<StorySpendDto>("story_spend_get", { storyId });
+}
+
+/** Set the spend line and cap of a Story in Shaping, as the Developer; `null` clears one. The core refuses a Story
+ * out of Shaping, a line over the cap and a figure out of range. */
+export async function storySpendSet(storyId: string, lineUsd: number | null, capUsd: number | null): Promise<void> {
+  return invokeCommand<void>("story_spend_set", { storyId, lineUsd, capUsd });
 }
 
 /** A note the developer sent to a running session — mirrors `commands/steer.rs`'s `NoteDto`.
@@ -1926,6 +1945,55 @@ export interface NeedsYouItemDto {
   parked: { reason: string } | null;
   /** Yours: the Epic of the prepare-only Story. */
   yours: { epicKey: string; epicTitle: string } | null;
+}
+
+/** One part of the Autopilot band: a Story's id, key and title. */
+export interface BandStoryDto {
+  storyId: string;
+  key: string;
+  title: string;
+}
+
+/** The project's Autopilot band (`autopilot_band`, issue #2116). Times are RFC 3339 text; the renderer's clock
+ * draws "closes in" and the gate's progress. */
+export interface AutopilotBandDto {
+  paused: boolean;
+  sessionCap: number;
+  /** Each Epic whose grant is live. */
+  epics: { epicId: string; key: string; title: string; grantedAt: string }[];
+  running: { story: BandStoryDto; sessionId: string; startedAt: string; doingTaskTitle: string | null }[];
+  forming: { batchId: string; openedAt: string; closesAt: string; size: number; stories: BandStoryDto[] } | null;
+  gate: {
+    batchId: string;
+    state: "landing" | "relanding" | "held";
+    startedAt: string;
+    expectedMinutes: number;
+    gateReruns: number;
+    requestUrl: string | null;
+    note: string | null;
+    stories: BandStoryDto[];
+  } | null;
+  returned: { story: BandStoryDto; corrections: number; of: number; reason: string | null }[];
+  landedToday: { stories: number; batches: number };
+}
+
+export async function autopilotBand(projectId: string): Promise<AutopilotBandDto> {
+  return invokeCommand<AutopilotBandDto>("autopilot_band", { projectId });
+}
+
+/** Pause Autopilot in a project: nothing new starts and no Batch forms; the work in flight finishes. */
+export async function projectAutopilotPause(projectId: string): Promise<void> {
+  await invokeCommand<void>("project_autopilot_pause", { projectId });
+}
+
+/** Resume Autopilot in a paused project. */
+export async function projectAutopilotResume(projectId: string): Promise<void> {
+  await invokeCommand<void>("project_autopilot_resume", { projectId });
+}
+
+/** Withdraw an Epic's grant: no new Story of it starts; running work finishes and then waits In review. */
+export async function epicAutopilotWithdraw(epicId: string): Promise<void> {
+  await invokeCommand<void>("epic_autopilot_withdraw", { epicId });
 }
 
 export async function needsYouList(projectId: string): Promise<NeedsYouItemDto[]> {

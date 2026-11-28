@@ -261,7 +261,7 @@ function AppShell() {
         />
         <SidebarInset className="min-h-0 min-w-0">
           {/* The andon strip: one lamp per live session, on every screen (direction.md). */}
-          <AndonStrip />
+          <AndonStrip projectId={project.id} projectName={project.name} />
           {/* The reserved slot for what Flywheel found at launch (a missing `claude`): in the flow under the
               strip, so it pushes the surface down and never covers a lamp (critique F6). Empty when all is well. */}
           <LaunchEnvironmentNotice />

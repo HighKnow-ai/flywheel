@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::domain::autopilot_limits::{BATCH_SIZE, BATCH_WAIT_MINUTES, SESSION_CAP};
 use crate::domain::story::StoryState;
 use crate::timestamp::format_rfc3339;
 
@@ -27,11 +28,11 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            session_cap: 4,
+            session_cap: SESSION_CAP,
             warning_cap: 2,
             weekly_share: 0.70,
-            batch_size: 4,
-            batch_wait: SignedDuration::from_mins(10),
+            batch_size: BATCH_SIZE,
+            batch_wait: SignedDuration::from_mins(BATCH_WAIT_MINUTES),
         }
     }
 }
