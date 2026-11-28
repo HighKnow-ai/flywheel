@@ -149,10 +149,9 @@ pub fn story_set_state(
     to: String,
 ) -> Result<(), String> {
     let to = flywheel_core::domain::story::StoryState::parse(&to).map_err(|e| e.to_string())?;
-    refuse_bare_drop(to)?;
-    refuse_bare_merge(to)?;
-    refuse_bare_running(to)?;
-    refuse_bare_ready(to)?;
+    if let Some(command) = flywheel_core::domain::authority::bare_move_refusal(to) {
+        return Err(command.to_string());
+    }
     let mut conn = state.db.lock().map_err(|e| e.to_string())?;
     let actor_id =
         flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
@@ -161,39 +160,6 @@ pub fn story_set_state(
     let project_id = super::project_of(&conn, "stories", &story_id);
     drop(conn);
     emit_change(&app, project_id.as_deref(), "story", Some(&story_id));
-    Ok(())
-}
-
-/// Dropping goes through [`story_drop`], which also removes the worktree and branch; a bare state
-/// write would leave them behind.
-fn refuse_bare_drop(to: flywheel_core::domain::story::StoryState) -> Result<(), String> {
-    if to == flywheel_core::domain::story::StoryState::Dropped {
-        return Err(
-            "drop a Story with story_drop, which also removes its worktree and branch".to_string(),
-        );
-    }
-    Ok(())
-}
-
-/// Merging goes through `review::story_merge` (issue #155), which writes the merge commit, removes
-/// the worktree and branch and closes the review; a bare state write would mark a Story Merged with
-/// nothing on its base branch.
-fn refuse_bare_merge(to: flywheel_core::domain::story::StoryState) -> Result<(), String> {
-    if to == flywheel_core::domain::story::StoryState::Merged {
-        return Err(
-            "merge a Story with story_merge, which writes the merge commit on its base branch"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
-/// Ready is reached by closing the Epic's criteria Stage or by [`story_make_ready`] (issue #166), which
-/// refuses a Story with no criterion or in an Epic still being shaped; a bare state write checks neither.
-fn refuse_bare_ready(to: flywheel_core::domain::story::StoryState) -> Result<(), String> {
-    if to == flywheel_core::domain::story::StoryState::Ready {
-        return Err("make a Story Ready with story_make_ready, which needs a criterion and its Epic's shaping closed".to_string());
-    }
     Ok(())
 }
 
@@ -224,17 +190,6 @@ pub fn story_make_ready_offer(
 ) -> Result<flywheel_core::domain::story::MakeReadyOffer, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     flywheel_core::domain::story::make_ready_offer(&conn, &story_id).map_err(|e| format!("{e:#}"))
-}
-
-/// Running is reached only with a session: Start (`session::story_start`) from Ready, and
-/// [`story_request_changes`] from In review. A bare state write would leave a Running Story with no
-/// session, which reads Stopped.
-fn refuse_bare_running(to: flywheel_core::domain::story::StoryState) -> Result<(), String> {
-    if to == flywheel_core::domain::story::StoryState::Running {
-        return Err("start a Story with story_start, or send it back with story_request_changes; both launch its session"
-            .to_string());
-    }
-    Ok(())
 }
 
 /// The developer's Request changes on the review card (docs/mvp-spec.md §2 "In review → Running", §8,
@@ -486,44 +441,6 @@ mod tests {
             statement: statement.to_string(),
             check_command: check.map(str::to_string),
         }
-    }
-
-    #[test]
-    fn a_bare_state_write_cannot_drop_a_story() {
-        use flywheel_core::domain::story::StoryState;
-        assert!(refuse_bare_drop(StoryState::Dropped)
-            .unwrap_err()
-            .contains("story_drop"));
-        assert!(refuse_bare_drop(StoryState::Merged).is_ok());
-    }
-
-    #[test]
-    fn a_bare_state_write_cannot_merge_a_story() {
-        use flywheel_core::domain::story::StoryState;
-        assert!(refuse_bare_merge(StoryState::Merged)
-            .unwrap_err()
-            .contains("story_merge"));
-        assert!(refuse_bare_merge(StoryState::Running).is_ok());
-    }
-
-    #[test]
-    fn a_bare_state_write_cannot_make_a_story_ready() {
-        use flywheel_core::domain::story::StoryState;
-        assert!(refuse_bare_ready(StoryState::Ready)
-            .unwrap_err()
-            .contains("story_make_ready"));
-        assert!(refuse_bare_ready(StoryState::InReview).is_ok());
-    }
-
-    #[test]
-    fn a_bare_state_write_cannot_move_a_story_to_running() {
-        use flywheel_core::domain::story::StoryState;
-        let err = refuse_bare_running(StoryState::Running).unwrap_err();
-        assert!(
-            err.contains("story_start") && err.contains("story_request_changes"),
-            "{err}"
-        );
-        assert!(refuse_bare_running(StoryState::InReview).is_ok());
     }
 
     // --- Request changes (issue #158): In review → Running with a fresh session -----------------

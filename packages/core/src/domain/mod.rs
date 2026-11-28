@@ -18,6 +18,7 @@ use crate::domain::event::{append_event, next_sequence};
 pub mod acceptance_criterion;
 pub mod actor;
 pub mod adr_link;
+pub mod authority;
 pub mod check;
 pub mod confirm_done;
 pub mod epic;
@@ -38,16 +39,19 @@ pub mod proposal;
 pub mod proposal_apply;
 pub mod question;
 pub mod quick_story;
+pub mod rate_limit;
 pub mod readiness;
 pub mod request_changes;
 pub mod review;
 pub mod review_decisions;
 pub mod roadmap_round;
 pub mod round;
+pub mod run_ledger;
 pub mod session;
 pub mod session_ending;
 pub mod session_kind;
 pub mod session_note;
+pub mod session_policy;
 pub mod session_summary;
 pub mod settings;
 pub mod shaping_tool;
@@ -83,6 +87,23 @@ pub(crate) fn record_event(
     now: &str,
 ) -> anyhow::Result<String> {
     let sequence = next_sequence(tx, project_id, "local")?;
+    let stamped;
+    let payload = if actor_id == authority::AUTOPILOT_ACTOR_ID {
+        let grant_id = scope
+            .epic_id
+            .and_then(|epic_id| authority::grant_id_for_event(tx, epic_id));
+        stamped = match payload {
+            serde_json::Value::Object(fields) => {
+                let mut fields = fields.clone();
+                fields.insert("grant_id".to_string(), serde_json::json!(grant_id));
+                serde_json::Value::Object(fields)
+            }
+            other => other.clone(),
+        };
+        &stamped
+    } else {
+        payload
+    };
     append_event(
         tx,
         project_id,

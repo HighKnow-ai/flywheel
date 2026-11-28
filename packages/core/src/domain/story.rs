@@ -25,7 +25,7 @@ use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 use crate::domain::acceptance_criterion::create_criterion_in_tx;
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{act_of_move, require, Act, Record};
 use crate::domain::check::set_check_in_tx;
 use crate::domain::{allocate_key, now, record_event, EventScope};
 use crate::ids::new_id;
@@ -94,13 +94,6 @@ pub fn is_allowed_transition(from: StoryState, to: StoryState) -> bool {
             | (Landing, Merged)
             | (Landing, InReview)
     ) || (to == Dropped && !from.is_closed())
-}
-
-/// Whether `from → to` is the developer's act (so the writer refuses any other actor). Only the
-/// hand-off and the two exits from Landing (the forge decides them) are not.
-pub fn is_human_transition(from: StoryState, to: StoryState) -> bool {
-    !(from == StoryState::Running && to == StoryState::InReview)
-        && !(from == StoryState::Landing && to != StoryState::Dropped)
 }
 
 /// A `stories` row.
@@ -406,8 +399,8 @@ pub(crate) fn set_story_state_in_tx(
         from.as_str(),
         to.as_str()
     );
-    if is_human_transition(from, to) {
-        assert_human_actor_in_tx(tx, actor_id)?;
+    if let Some(act) = act_of_move(from, to) {
+        require(tx, actor_id, act, Record::Story(story_id))?;
     }
 
     tx.execute(
@@ -461,7 +454,7 @@ pub fn move_story_to_epic(
     epic_id: &str,
 ) -> anyhow::Result<()> {
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     let now = now();
     let (project_id, from_epic, key, state): (String, String, String, String) = tx
         .query_row(
@@ -729,7 +722,7 @@ pub fn make_ready_offer(conn: &Connection, story_id: &str) -> anyhow::Result<Mak
 /// least one Acceptance criterion. A refusal writes nothing.
 pub fn make_ready(conn: &mut Connection, actor_id: &str, story_id: &str) -> anyhow::Result<()> {
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::MakeReady, Record::Story(story_id))?;
     if let Some(refusal) = make_ready_offer(&tx, story_id)?.refusal {
         anyhow::bail!(refusal);
     }
@@ -765,7 +758,7 @@ pub fn write_story_by_hand(
         "a Story needs at least one Acceptance criterion before it is Ready"
     );
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     let mut story = create_story_in_tx(&tx, actor_id, epic_id, title, description, None)?;
     for criterion in criteria {
         let created = create_criterion_in_tx(&tx, actor_id, &story.id, criterion.statement)?;

@@ -188,3 +188,26 @@ test("fixture: a frozen rejected line reaches the stream as the rejected-tier ev
   const softEvents = await runFake({ FLYWHEEL_FAKE_RATE_LIMIT: JSON.stringify(soft.line.rate_limit_info) });
   assert.equal(softEvents.find((e) => e.type === "rate_limit")?.tier, "warning");
 });
+
+const REJECTED_FIXTURE = JSON.parse(readFileSync(path.join(__dirname, "fixtures/rate-limit-rejected.json"), "utf8"));
+
+test("every fixture event carries the facts the core stores, under the names it reads", () => {
+  const withReset = REJECTED_FIXTURE.shapes.filter((shape) => shape.line?.type === "rate_limit_event");
+  assert.ok(withReset.length > 0);
+  for (const shape of withReset) {
+    const info = shape.line.rate_limit_info;
+    const event = normalise(shape.line);
+    assert.equal(event.status, info.status, shape.name);
+    assert.equal(event.rateLimitType, info.rateLimitType, shape.name);
+    assert.equal(event.resetsAt, info.resetsAt, shape.name);
+    if (info.utilization !== undefined) assert.equal(event.utilization, info.utilization, shape.name);
+  }
+  const event = normalise({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "allowed_warning", rateLimitType: "seven_day", utilization: 0.81, resetsAt: 1790596800 },
+  });
+  assert.deepEqual(
+    [event.status, event.rateLimitType, event.utilization, event.resetsAt],
+    ["allowed_warning", "seven_day", 0.81, 1790596800],
+  );
+});

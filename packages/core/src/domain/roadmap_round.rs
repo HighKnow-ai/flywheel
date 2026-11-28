@@ -26,7 +26,7 @@ use anyhow::{bail, Context};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::proposal::{
     decide_in_tx, file_proposal_in_tx, get_proposal, proposals_in_round, Decision, NewProposal,
     Proposal, ProposalTarget, ProposalVerb,
@@ -704,7 +704,7 @@ pub fn dismiss_roadmap_round(
 ) -> anyhow::Result<DismissOutcome> {
     let at = now();
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     let round = get_roadmap_round(&tx, round_id)?
         .with_context(|| format!("roadmap Round {round_id:?} not found"))?;
     anyhow::ensure!(

@@ -28,7 +28,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::Value;
 
 use crate::check_runner::{login_shell, run_in_shell, ShellOutcome};
-use crate::domain::actor::{assert_human_actor, system_actor};
+use crate::domain::actor::system_actor;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::review::{open_review_in_tx, ReviewDiff};
 use crate::domain::story::{get_story, set_story_state_in_tx, Story, StoryState};
 use crate::domain::story_merge::{
@@ -120,7 +121,7 @@ pub fn set_settings(
     project_id: &str,
     settings: &LandingSettings,
 ) -> anyhow::Result<LandingSettings> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Shape, Record::None)?;
     let command = settings
         .command
         .as_deref()

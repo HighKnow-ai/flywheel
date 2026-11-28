@@ -66,8 +66,12 @@ fn commit_file(dir: &Path, name: &str, body: &str) -> String {
 }
 
 fn recorded_runs(conn: &Connection) -> i64 {
-    conn.query_row("SELECT COUNT(*) FROM check_runs", [], |r| r.get(0))
-        .unwrap()
+    conn.query_row(
+        "SELECT COUNT(*) FROM run_ledger WHERE kind = 'check'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
 }
 
 /// A Running Story with one criterion per `(command, timeout)`, a worktree with one commit adding

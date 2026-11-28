@@ -59,6 +59,10 @@ fn write(dir: &Path, path: &str, body: &str) {
 fn monorepo() -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), &["init", "-q", "--initial-branch=main"]);
+    // The merge under test runs plain `git`, so the repository holds the identity: a host whose
+    // git cannot work one out (no global config, a hostname with no domain) must still pass.
+    git(repo.path(), &["config", "user.name", "T"]);
+    git(repo.path(), &["config", "user.email", "t@flywheel.test"]);
     write(repo.path(), "README.md", "the larger repository\n");
     write(
         repo.path(),

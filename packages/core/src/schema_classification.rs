@@ -37,8 +37,6 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("actors", TableClass::Infrastructure),
     // Links from a Milestone, Epic or Story to an ADR kept in the managed repo.
     ("adr_links", TableClass::Canonical),
-    // Runs of record of a Check, each tied to the commit it ran against; written by Flywheel.
-    ("check_runs", TableClass::Runtime),
     // The executable test attached to a criterion; only the developer edits it.
     ("checks", TableClass::Canonical),
     // The Epic: a capability inside one Milestone, with its spec and exit test.
@@ -47,6 +45,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("event_sequence_counters", TableClass::Infrastructure),
     // The append-only event log.
     ("events", TableClass::Infrastructure),
+    // The record, written when the developer accepts an Epic, that lets Autopilot take its Stories' acts (ADR 46).
+    ("grants", TableClass::Canonical),
     // What a Landing Story waits for: its request, the forge's last answer and a note (ADR 0042).
     ("landings", TableClass::Runtime),
     // The Stories a Landing carries, in order (ADR draft 3).
@@ -61,6 +61,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("projects", TableClass::Infrastructure),
     // Agent-suggested changes awaiting the developer's decision.
     ("proposals", TableClass::Staging),
+    // The latest rate-limit reading of each limit type, per project; written by the core from the agent's `rate_limit_event` (ADR 48).
+    ("rate_limit_facts", TableClass::Runtime),
     // A shaping question an agent asked, with its recommended answer, until the developer answers
     // it; the answer is the developer's alone (`round::answer_round_question` is human-only).
     ("round_questions", TableClass::Staging),
@@ -74,6 +76,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("sessions", TableClass::Runtime),
     // A note the developer sent to a running Story session, and whether the agent has it yet.
     ("session_notes", TableClass::Runtime),
+    // The Run ledger: every verdict, append-only (ADR 47); written by the core.
+    ("run_ledger", TableClass::Runtime),
     // A Story's review: opened by the core at hand-off with what the review is judged on, closed by
     // the developer's Merge or request for changes (`story_merge::merge_story` is human-only).
     ("reviews", TableClass::Runtime),

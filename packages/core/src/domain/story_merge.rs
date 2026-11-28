@@ -28,8 +28,8 @@ use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
-use crate::domain::actor::assert_human_actor;
 use crate::domain::adr_link::{is_linked, link_adr_in_tx, AdrLinkTarget};
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::landing;
 use crate::domain::readiness::{readiness, Readiness, ReadinessInput};
 use crate::domain::review::{
@@ -168,7 +168,7 @@ pub fn merge_story_with(
     options: MergeOptions,
     cli: &ForgeCli,
 ) -> anyhow::Result<MergeOutcome> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Merge, Record::Story(story_id))?;
     let story =
         get_story(conn, story_id)?.with_context(|| format!("Story {story_id:?} not found"))?;
     let worktree = worktree_for_story(conn, story_id)?;

@@ -1500,10 +1500,16 @@ export class ClaudeCodeAdapter implements AgentAdapter {
    * spawned (mirrors `interruptSession`/`killSession`'s own guard); a `requestId` matching no
    * currently-held call for a known run is a logged no-op inside
    * `PermissionServerHandle.resolvePermission` itself, never an error here. */
-  resolvePermission(runId: string, requestId: string, decision: "allow" | "deny", answers?: QuestionAnswers): void {
+  resolvePermission(
+    runId: string,
+    requestId: string,
+    decision: "allow" | "deny",
+    answers?: QuestionAnswers,
+    message?: string,
+  ): void {
     const session = liveSessions.get(runId);
     if (!session) throw new UnknownRunError(runId);
-    session.permissionServer.resolvePermission(requestId, decision, answers);
+    session.permissionServer.resolvePermission(requestId, decision, answers, message);
   }
 
   /** Issue #52: relay the Rust core's answer to `runId`'s held board tool call — its result, or

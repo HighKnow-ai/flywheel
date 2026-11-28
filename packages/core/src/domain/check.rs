@@ -10,12 +10,14 @@
 //! its current result. Whether a result is stale (the branch moved since) is decided against the
 //! branch head by the caller, never stored. An accepted Amend criterion that keeps its Check marks
 //! the last run stale too (issue #163): `checks.stale_since` says when, and a run that started
-//! before it is stale whatever the branch head. Runs are never deleted.
+//! before it is stale whatever the branch head. A run is a Check row of the Run ledger
+//! (`domain::run_ledger`, ADR 47), which nothing updates or deletes.
 
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
+use crate::domain::run_ledger::{self, CheckEvidence, NewRun, RunKind, Subject};
 use crate::domain::{now, record_event, EventScope};
 use crate::ids::new_id;
 
@@ -127,7 +129,7 @@ pub(crate) fn set_check_in_tx(
     let timeout_secs = timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
     anyhow::ensure!(timeout_secs > 0, "a Check's timeout must be positive");
     let now = now();
-    assert_human_actor_in_tx(tx, actor_id)?;
+    require(tx, actor_id, Act::Shape, Record::None)?;
     let (story_id, epic_id, project_id): (String, String, String) = tx
         .query_row(
             "SELECT c.story_id, s.epic_id, s.project_id FROM acceptance_criteria c
@@ -191,7 +193,7 @@ pub fn remove_check(
 ) -> anyhow::Result<()> {
     let now = now();
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     let found: Option<(String, String, String, String)> = tx
         .query_row(
             "SELECT k.id, c.story_id, s.epic_id, s.project_id FROM checks k
@@ -265,14 +267,32 @@ pub(crate) fn record_check_run_in_tx(
         run.result != CheckResult::NotRun,
         "a recorded run has a result"
     );
-    let id = new_id();
-    conn.execute(
-        "INSERT INTO check_runs (id, check_id, commit_sha, result, exit_code, output_tail, started_at, ended_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![id, check_id, run.commit_sha, run.result.as_str(), run.exit_code, run.output_tail, run.started_at, run.ended_at],
+    let story_id: String = conn
+        .query_row(
+            "SELECT c.story_id FROM checks k JOIN acceptance_criteria c ON c.id = k.criterion_id WHERE k.id = ?1",
+            params![check_id],
+            |r| r.get(0),
+        )
+        .with_context(|| format!("Check {check_id:?} not found"))?;
+    let actor_id = run_ledger::recorder(conn)?;
+    run_ledger::append_run(
+        conn,
+        &NewRun {
+            subject: Subject::Story(&story_id),
+            kind: RunKind::Check,
+            actor_id: &actor_id,
+            head_sha: Some(run.commit_sha),
+            verdict: run.result.as_str(),
+            evidence_ref: None,
+            started_at: run.started_at,
+            ended_at: run.ended_at,
+            check: Some(CheckEvidence {
+                check_id,
+                exit_code: run.exit_code,
+                output_tail: run.output_tail,
+            }),
+        },
     )
-    .context("failed to record the Check run")?;
-    Ok(id)
 }
 
 /// A Check's current result: its latest run that started after the Check's last edit, or not run.
@@ -281,9 +301,9 @@ pub fn current_result(conn: &Connection, check_id: &str) -> anyhow::Result<Curre
     type LatestRun = (String, String, Option<String>, String, Option<String>);
     let latest: Option<LatestRun> = conn
         .query_row(
-            "SELECT r.result, r.commit_sha, r.output_tail, r.started_at, k.stale_since FROM check_runs r
+            "SELECT r.verdict, r.head_sha, r.output_tail, r.started_at, k.stale_since FROM run_ledger r
              JOIN checks k ON k.id = r.check_id
-             WHERE r.check_id = ?1 AND r.started_at >= k.updated_at
+             WHERE r.check_id = ?1 AND r.kind = 'check' AND r.started_at >= k.updated_at
              ORDER BY r.started_at DESC, r.id DESC LIMIT 1",
             params![check_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),

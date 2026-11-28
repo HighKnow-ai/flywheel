@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use crate::context_packet::{
     adr_line, adr_numbers, is_superseded_status, leading_number, live_adrs_at, supersedes_numbers,
 };
-use crate::domain::actor::assert_human_actor;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::proposal_apply::{is_adr_path, AdrBarLines, AdrDraft};
 use crate::domain::review::{diff_to_open_review, open_review, open_review_in_tx};
 use crate::domain::story::{get_story, StoryState};
@@ -668,7 +668,7 @@ pub fn set_adr_decision(
     path: &str,
     decision: &AdrDecision,
 ) -> anyhow::Result<()> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Shape, Record::None)?;
     let story =
         get_story(conn, story_id)?.with_context(|| format!("Story {story_id:?} not found"))?;
     anyhow::ensure!(

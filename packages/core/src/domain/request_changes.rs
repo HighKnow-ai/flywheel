@@ -23,7 +23,7 @@
 use anyhow::Context;
 use rusqlite::{params, Connection};
 
-use crate::domain::actor::assert_human_actor;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::review::{
     close_review_in_tx, diff_to_open_review, open_review, open_review_in_tx,
 };
@@ -38,7 +38,7 @@ pub fn request_changes(
     story_id: &str,
     comments: &str,
 ) -> anyhow::Result<()> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::RequestChanges, Record::Story(story_id))?;
     let story =
         get_story(conn, story_id)?.with_context(|| format!("Story {story_id:?} not found"))?;
     anyhow::ensure!(

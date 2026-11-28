@@ -82,8 +82,12 @@ fn state_of(conn: &Connection, story_id: &str) -> String {
 }
 
 fn recorded_runs(conn: &Connection) -> i64 {
-    conn.query_row("SELECT COUNT(*) FROM check_runs", [], |r| r.get(0))
-        .unwrap()
+    conn.query_row(
+        "SELECT COUNT(*) FROM run_ledger WHERE kind = 'check'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
 }
 
 fn git(worktree: &Path, args: &[&str]) -> String {

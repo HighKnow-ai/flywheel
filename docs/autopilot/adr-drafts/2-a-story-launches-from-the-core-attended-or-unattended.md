@@ -20,7 +20,7 @@ The Dispatcher must start Stories with the same rules as the Developer's Start, 
   The cap counts every live Story session in the project. The Developer's Start counts toward the cap, but the cap never refuses it.
 - **The mode is attended or unattended.**
   - Attended is the Developer's Start and Resume. The agent may raise permission requests.
-  - Unattended is Autopilot. The agent has no permission prompt tool, and a request parks the Story (the session policy draft).
+  - Unattended is Autopilot. The agent reports each request through the permission prompt tool. The core allows what a standing rule allows, and any other request parks the Story (ADR 48).
 - **The spawn goes through a port.** Its two adapters are the desktop's sidecar and the headless harness.
 - **The Start and Resume commands become thin callers of Launch.** The Dispatcher calls the same interface.
 

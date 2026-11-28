@@ -6,11 +6,8 @@ A draft is not an ADR yet, so it stays out of `docs/adr/`. The Story that builds
 
 | Draft | Decides |
 |---|---|
-| [1](1-an-accepted-epic-grants-autopilot-its-stories-acts.md) | One Authority module decides every act; accepting an Epic writes a grant |
 | [2](2-a-story-launches-from-the-core-attended-or-unattended.md) | A Story launches from the core through one interface, attended or unattended |
 | [3](3-a-landing-carries-one-or-more-stories.md) | A Landing carries one or more Stories, so a Batch is the general case |
 | [4](4-autopilot-is-a-pure-plan-applied-on-the-cold-tick.md) | Autopilot is a pure plan, applied on the cold tick |
-| [5](5-the-run-ledger-holds-every-verdict.md) | The Run ledger holds every verdict and replaces `check_runs` |
-| [6](6-one-session-policy-decides-ask-deny-or-park.md) | One session policy in the core decides ask, deny or park |
 
-Order of building: 2 and 3 (with one Story per Landing) first, because they change no behaviour. Draft 7 is built: it is ADR 45. Then 1, 5 and 6. Then 4.
+Order of building: 2 and 3 (with one Story per Landing) first, because they change no behaviour. Drafts 7, 1, 5 and 6 are built: they are ADR 45, ADR 46, ADR 47 and ADR 48. Then 4.

@@ -610,6 +610,8 @@ export interface PermissionReply {
   approval?: string;
   /** Issue #100: present only when the held call was an `AskUserQuestion` the developer answered. */
   answers?: QuestionAnswers;
+  /** The core's reason for a `deny`, shown to the agent. */
+  message?: string;
 }
 
 /**
@@ -627,7 +629,7 @@ export interface PermissionReply {
  * should we ship to?"="macOS, Linux"`.
  */
 export function permissionPromptResponse(input: unknown, reply: PermissionReply): Record<string, unknown> {
-  if (reply.decision !== "allow") return { behavior: "deny", message: "Denied by user" };
+  if (reply.decision !== "allow") return { behavior: "deny", message: reply.message ?? "Denied by user" };
   if (reply.answers !== undefined) {
     const questions =
       input !== null && typeof input === "object" ? (input as { questions?: unknown }).questions : undefined;
@@ -643,7 +645,7 @@ export interface PermissionServerHandle {
   /** Settle a held call. A `requestId` matching no held call is ignored with a logged notice and
    * resolves nothing else — never an error, and never treated as "resolve some other call
    * instead." */
-  resolvePermission(requestId: string, decision: "allow" | "deny", answers?: QuestionAnswers): void;
+  resolvePermission(requestId: string, decision: "allow" | "deny", answers?: QuestionAnswers, message?: string): void;
   /** Issue #52: settle a held Task tool call with the core's checklist, or with the reason it
    * refused. Shares `pending` and the "an unknown requestId is ignored with a logged notice"
    * contract with {@link resolvePermission}. */
@@ -782,7 +784,7 @@ export function startPermissionServer(
 
   return {
     socketPath,
-    resolvePermission(requestId, decision, answers) {
+    resolvePermission(requestId, decision, answers, message) {
       const socket = pending.get(requestId);
       if (!socket) {
         // An answer whose request id matches no held call — ignored, resolves nothing else.
@@ -793,7 +795,12 @@ export function startPermissionServer(
       const issue = decision === "allow" && wantsApproval.has(requestId);
       wantsApproval.delete(requestId);
       if (!issue) {
-        const reply: PermissionReply = decision === "allow" && answers !== undefined ? { decision, answers } : { decision };
+        const reply: PermissionReply =
+          decision === "allow" && answers !== undefined
+            ? { decision, answers }
+            : decision === "deny" && message !== undefined
+              ? { decision, message }
+              : { decision };
         socket.end(JSON.stringify(reply) + "\n");
         return;
       }

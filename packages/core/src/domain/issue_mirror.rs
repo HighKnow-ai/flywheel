@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::domain::actor::assert_human_actor;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::{now, record_event, EventScope};
 use crate::forge::{ForgeCli, ForgeError};
 use crate::issue_forge::{github_slug, CloseReason, GhIssueForge, IssueForge, MirrorTarget};
@@ -97,7 +97,7 @@ pub fn set_settings(
     project_id: &str,
     settings: &MirrorSettings,
 ) -> anyhow::Result<MirrorSettings> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Shape, Record::None)?;
     let repo = settings
         .repo
         .as_deref()

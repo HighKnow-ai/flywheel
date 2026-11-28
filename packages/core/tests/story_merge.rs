@@ -21,7 +21,9 @@ use flywheel_core::domain::acceptance_criterion::{
     accept_criterion, create_criterion, criteria_for_story,
 };
 use flywheel_core::domain::adr_link::{adr_links_for_project, link_adr, AdrLinkTarget};
-use flywheel_core::domain::check::{set_check, Check};
+use flywheel_core::domain::check::{
+    record_check_run, set_check, Check, CheckResult, CheckRunRecord,
+};
 use flywheel_core::domain::handoff::hand_off;
 use flywheel_core::domain::proposal::{
     accept_proposal, file_proposal, NewProposal, ProposalTarget, ProposalVerb,
@@ -438,12 +440,20 @@ fn a_failed_or_timed_out_check_needs_the_override_which_is_recorded_on_the_revie
     with_scratch_worktree_root(|_| {
         let mut f = in_review(&["true", "exit 1", "exit 7"]);
         // Record the last Check's run as a timeout, which a real ten-minute timeout would take too long to reach.
-        f.conn
-            .execute(
-                "UPDATE check_runs SET result = 'timed_out', exit_code = NULL WHERE check_id = ?1",
-                params![f.checks[2].id],
-            )
-            .unwrap();
+        let head = git(&f.worktree, &["rev-parse", "HEAD"]);
+        record_check_run(
+            &mut f.conn,
+            &f.checks[2].id,
+            &CheckRunRecord {
+                commit_sha: &head,
+                result: CheckResult::TimedOut,
+                exit_code: None,
+                output_tail: None,
+                started_at: "2999-01-01T00:00:00.000+00:00",
+                ended_at: "2999-01-01T00:00:01.000+00:00",
+            },
+        )
+        .unwrap();
         f.accept_all();
         let before = f.snapshot();
 

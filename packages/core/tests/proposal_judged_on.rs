@@ -109,7 +109,7 @@ fn amend(f: &mut Fixture, statement: &str, command: Option<&str>) -> String {
 fn runs(f: &Fixture) -> i64 {
     f.conn
         .query_row(
-            "SELECT COUNT(*) FROM check_runs WHERE check_id = ?1",
+            "SELECT COUNT(*) FROM run_ledger WHERE kind = 'check' AND check_id = ?1",
             [&f.check_id],
             |r| r.get(0),
         )

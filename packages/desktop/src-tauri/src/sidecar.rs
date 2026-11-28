@@ -513,6 +513,25 @@ impl SidecarHandle {
         self.send_request(&request.to_string())
     }
 
+    /// Refuse a held request with the session policy's reason, which the agent reads as the tool's
+    /// answer (ADR 48). Used for Deny and for Park.
+    pub fn relay_permission_denial(
+        &self,
+        run_id: &str,
+        mcp_request_id: &str,
+        message: &str,
+    ) -> anyhow::Result<()> {
+        let request = serde_json::json!({
+            "id": format!("permission-answer-{mcp_request_id}"),
+            "op": "permission_answer",
+            "runId": run_id,
+            "requestId": mcp_request_id,
+            "decision": "deny",
+            "message": message,
+        });
+        self.send_request(&request.to_string())
+    }
+
     /// Ask the sidecar to tear down every live session's process group, and wait a bounded
     /// moment for its ack (CR-02, plan 02-14). This must be called BEFORE [`Self::kill`] on app
     /// exit: every `claude` session is spawned `detached: true`
@@ -1223,6 +1242,15 @@ pub fn spawn_sidecar_within(
                                 == Some("permission_request")
                             {
                                 crate::commands::session::handle_inbound_permission_request(
+                                    &app_for_reader,
+                                    &event,
+                                );
+                            }
+
+                            // ADR 48: the facts of a `rate_limit_event`, stored per project for the
+                            // Autopilot tick.
+                            if event.get("type").and_then(|v| v.as_str()) == Some("rate_limit") {
+                                crate::commands::session::handle_inbound_rate_limit(
                                     &app_for_reader,
                                     &event,
                                 );

@@ -129,3 +129,10 @@ test("a held AskUserQuestion call settles with the relayed answers in the respon
   assert.deepEqual(result.response, { behavior: "allow", updatedInput: { questions: QUESTIONS, answers: ANSWERS } });
   await session;
 });
+
+test("the sidecar reports a request and obeys the core's answer: a deny carries the core's reason", () => {
+  assert.deepEqual(
+    permissionPromptResponse({ command: "git push" }, { decision: "deny", message: "Parked: Asked to run Bash: git push" }),
+    { behavior: "deny", message: "Parked: Asked to run Bash: git push" },
+  );
+});

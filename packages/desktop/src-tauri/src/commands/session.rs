@@ -687,13 +687,19 @@ pub enum PermissionRequestOutcome {
     /// No rule matched — a `pending` row now exists and the run is `blocked`. `db_request_id` is
     /// `permission_requests.id`, the id the board/renderer names from here on.
     Pending { db_request_id: String },
+    /// The session policy refused the request (ADR 48). No card exists and the run is untouched.
+    Denied { reason: String },
+    /// The session policy parked the Story (ADR 48): the request is its reason. The caller refuses
+    /// the held request and ends the session.
+    Parked { reason: String },
     /// `run_id` names no session this core knows about — nothing sane to do; logged
     /// nowhere yet, dropped, matching this module's "never crashes the reader task" discipline.
     UnknownRun,
 }
 
 /// The DB-only half of the inbound permission round trip (AGNT-06, D-38, T-02-24, T-02-27):
-/// check `permission_rule::matching_rule` FIRST, before ever creating a pending row. A match
+/// the session policy answers first (`session_policy::report_request`), and a matching
+/// `permission_rule` allows the call before a pending row is ever created. A match
 /// auto-resolves and still appends an event recording the automatic decision (T-02-27 — a
 /// decision the board never shows as an event is exactly RESEARCH.md pitfall 4's failure mode),
 /// even though no `permission_requests` row exists to hang that event off. No match falls
@@ -722,24 +728,37 @@ pub fn process_inbound_permission_request(
         Err(_) => return Ok(PermissionRequestOutcome::UnknownRun),
     };
 
+    // The session policy answers first (ADR 48), and a standing rule of the project allows a plain
+    // tool call in either mode. Only Ask goes on to the card.
+    let rule = match flywheel_core::domain::session_policy::report_request(
+        conn,
+        run_id,
+        tool_name,
+        input_payload,
+        destructive_category,
+    )
+    .map_err(|e| e.to_string())?
+    {
+        flywheel_core::domain::session_policy::Reported::UnknownSession => {
+            return Ok(PermissionRequestOutcome::UnknownRun)
+        }
+        flywheel_core::domain::session_policy::Reported::Deny => {
+            return Ok(PermissionRequestOutcome::Denied {
+                reason: "Refused by the session policy: this session raises no requests."
+                    .to_string(),
+            })
+        }
+        flywheel_core::domain::session_policy::Reported::Parked(parked) => {
+            return Ok(PermissionRequestOutcome::Parked {
+                reason: parked.reason,
+            })
+        }
+        flywheel_core::domain::session_policy::Reported::Allowed(rule) => Some(rule),
+        flywheel_core::domain::session_policy::Reported::Ask => None,
+    };
+
     let agent_id =
         flywheel_core::domain::session::agent_actor_id(conn).map_err(|e| e.to_string())?;
-
-    // D-57: a destructive request never consults an existing per-project rule — see this
-    // function's own doc comment for why that bypass is load-bearing, not an optimisation.
-    // Issue #100: nor does an agent's question. A rule would allow it with no answers, and the
-    // agent would read "The user did not answer the questions."
-    let rule = if destructive_category.is_some()
-        || flywheel_core::domain::question::is_question(tool_name)
-    {
-        None
-    } else {
-        let input: serde_json::Value = input_payload
-            .and_then(|raw| serde_json::from_str(raw).ok())
-            .unwrap_or(serde_json::Value::Null);
-        flywheel_core::domain::permission_rule::matching_rule(conn, &project_id, tool_name, &input)
-            .map_err(|e| e.to_string())?
-    };
 
     if let Some(rule) = rule {
         let now = flywheel_core::timestamp::now_rfc3339();
@@ -918,8 +937,96 @@ pub fn handle_inbound_permission_request(app: &AppHandle, event: &serde_json::Va
             sidecar.register_pending_permission_request(&db_request_id, run_id, request_id);
             emit_change(app, project_id.as_deref(), "session", Some(run_id));
         }
+        PermissionRequestOutcome::Denied { reason } => {
+            let _ = sidecar.relay_permission_denial(run_id, request_id, &reason);
+        }
+        PermissionRequestOutcome::Parked { reason } => {
+            let interrupting = (app.clone(), run_id.to_string());
+            let ending = (app.clone(), run_id.to_string());
+            park_session(
+                &reason,
+                |message| {
+                    let _ = sidecar.relay_permission_denial(run_id, request_id, message);
+                },
+                move || {
+                    let (app, run_id) = interrupting;
+                    if let Some(state) = app.try_state::<AppState>() {
+                        if let Some(sidecar) = state.sidecar.as_ref() {
+                            let _ = sidecar.interrupt_run(&run_id);
+                        }
+                    }
+                },
+                move || {
+                    let (app, run_id) = ending;
+                    end_parked_session(&app, &run_id);
+                },
+            );
+            emit_change(app, project_id.as_deref(), "story", None);
+        }
         PermissionRequestOutcome::UnknownRun => {}
     }
+}
+
+/// Store the facts of a `rate_limit` event on the session's project (ADR 48). A failure is a silent
+/// no-op, like every handler on the reader loop.
+pub fn handle_inbound_rate_limit(app: &AppHandle, event: &serde_json::Value) {
+    let Some(run_id) = event.get("runId").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(conn) = state.db.lock() else {
+        return;
+    };
+    let _ = flywheel_core::domain::rate_limit::record_event(&conn, run_id, event);
+}
+
+/// What a Parked request does, in order: refuse the held request with the reason, which the agent
+/// reads as the tool's answer, then interrupt the session and end it, on a thread of their own.
+/// The interrupt waits for the sidecar's acknowledgement, which the reader thread that called this
+/// must be free to read.
+pub(crate) fn park_session(
+    reason: &str,
+    deny: impl FnOnce(&str),
+    interrupt: impl FnOnce() + Send + 'static,
+    end: impl FnOnce() + Send + 'static,
+) -> std::thread::JoinHandle<()> {
+    deny(&format!(
+        "Parked: {reason}. Nobody is at the keyboard, so this Story waits for the Developer. Stop work."
+    ));
+    std::thread::spawn(move || {
+        interrupt();
+        end();
+    })
+}
+
+/// Record the end of the session the policy parked as Autopilot's, never under a lock held while
+/// the sidecar is waited on.
+fn end_parked_session(app: &AppHandle, run_id: &str) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let Ok(mut conn) = state.db.lock() else {
+        return;
+    };
+    if end_parked_in_db(&mut conn, run_id).is_err() {
+        return;
+    }
+    let project_id = project_of(&conn, "sessions", run_id);
+    drop(conn);
+    emit_change(app, project_id.as_deref(), "session", Some(run_id));
+}
+
+/// The DB half of ending a parked session: the interrupt is recorded as Autopilot's.
+pub(crate) fn end_parked_in_db(conn: &mut Connection, run_id: &str) -> Result<(), String> {
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    stop_session_in_tx(
+        &tx,
+        run_id,
+        flywheel_core::domain::authority::AUTOPILOT_ACTOR_ID,
+    )?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 /// The Tauri-facing half of the terminal-event path (G-02-4) — called from `sidecar.rs`'s reader
@@ -2948,6 +3055,182 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert_eq!(auto, 0, "no rule approved a Gated action");
+    }
+
+    #[test]
+    fn an_unattended_request_parks_the_story_then_the_session_ends_as_autopilot_on_its_own_thread()
+    {
+        use std::sync::{Arc, Mutex};
+
+        let (mut conn, run_id, story_id, _project_id) = seeded_conn_with_running_session();
+        conn.execute(
+            "UPDATE sessions SET mode = 'unattended' WHERE id = ?1",
+            rusqlite::params![run_id],
+        )
+        .unwrap();
+
+        let outcome = process_inbound_permission_request(
+            &mut conn,
+            &run_id,
+            "Bash",
+            Some(r#"{"command":"npm publish"}"#),
+            None,
+        )
+        .unwrap();
+        let PermissionRequestOutcome::Parked { reason } = outcome else {
+            panic!("an unattended request parks: {outcome:?}");
+        };
+        assert_eq!(reason, "Asked to run Bash: npm publish");
+        let cards: i64 = conn
+            .query_row("SELECT COUNT(*) FROM permission_requests", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(cards, 0, "no card is raised for a parked request");
+
+        let log = Arc::new(Mutex::new(Vec::<String>::new()));
+        let test_thread = std::thread::current().id();
+        let (deny_log, interrupt_log) = (log.clone(), log.clone());
+        let db = Arc::new(Mutex::new(conn));
+        let end_db = db.clone();
+        let end_run_id = run_id.clone();
+        let end_log = log.clone();
+        park_session(
+            &reason,
+            |message| deny_log.lock().unwrap().push(format!("deny: {message}")),
+            move || {
+                let own_thread = std::thread::current().id() != test_thread;
+                interrupt_log
+                    .lock()
+                    .unwrap()
+                    .push(format!("interrupt on its own thread: {own_thread}"));
+            },
+            move || {
+                end_parked_in_db(&mut end_db.lock().unwrap(), &end_run_id).unwrap();
+                end_log.lock().unwrap().push("end".to_string());
+            },
+        )
+        .join()
+        .unwrap();
+
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 3, "{log:?}");
+        assert!(
+            log[0].starts_with("deny: Parked: Asked to run Bash: npm publish."),
+            "the held request is refused first, with the reason: {log:?}"
+        );
+        assert_eq!(log[1], "interrupt on its own thread: true");
+        assert_eq!(log[2], "end");
+
+        let conn = db.lock().unwrap();
+        let (status, ending): (String, String) = conn
+            .query_row(
+                "SELECT status, ending_reason FROM sessions WHERE id = ?1",
+                rusqlite::params![run_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(status, "interrupted");
+        assert_eq!(
+            ending,
+            flywheel_core::domain::session_ending::EndingReason::EndedWithoutHandOff.as_str()
+        );
+        let actor: String = conn
+            .query_row(
+                "SELECT actor_id FROM events WHERE event_type = 'session.interrupted'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(actor, flywheel_core::domain::authority::AUTOPILOT_ACTOR_ID);
+        assert!(
+            flywheel_core::domain::session_policy::parked_reason(&conn, &story_id)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn an_unattended_request_a_standing_rule_allows_is_auto_resolved_and_parks_nothing() {
+        let (mut conn, run_id, story_id, project_id) = seeded_conn_with_running_session();
+        conn.execute(
+            "UPDATE sessions SET mode = 'unattended' WHERE id = ?1",
+            rusqlite::params![run_id],
+        )
+        .unwrap();
+        let actor_id = flywheel_core::domain::actor::local_human_actor_id(&conn).unwrap();
+        flywheel_core::domain::permission_rule::upsert_rule(
+            &mut conn,
+            &project_id,
+            "Bash",
+            "npm test:*",
+            &actor_id,
+        )
+        .unwrap();
+
+        let outcome = process_inbound_permission_request(
+            &mut conn,
+            &run_id,
+            "Bash",
+            Some(r#"{"command":"npm test"}"#),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            PermissionRequestOutcome::AutoResolved {
+                decision: "allow".to_string()
+            }
+        );
+        assert_eq!(
+            flywheel_core::domain::session_policy::parked_reason(&conn, &story_id).unwrap(),
+            None
+        );
+    }
+
+    /// Shaping sessions behave as before the session policy: the handler's lookup joins the
+    /// session to a Story, a shaping session has none, so its request is dropped and nothing is
+    /// written. The wiring that keeps a shaping session from raising one is pinned in the sidecar
+    /// (`shaping-session.test.mjs`, `adapter.test.mjs`).
+    #[test]
+    fn a_shaping_session_request_is_dropped_with_nothing_written() {
+        let (mut conn, story_id) = seeded_conn_with_story();
+        let actor_id = flywheel_core::domain::actor::local_human_actor_id(&conn).unwrap();
+        let epic_id: String = conn
+            .query_row(
+                "SELECT epic_id FROM stories WHERE id = ?1",
+                rusqlite::params![story_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let shaping = flywheel_core::domain::session::start_shaping_session(
+            &mut conn,
+            &flywheel_core::domain::session::ShapingSubject::Epic(epic_id),
+            flywheel_core::domain::session_kind::SessionKind::Shaping
+                .launch_policy()
+                .permission_mode,
+            &actor_id,
+        )
+        .unwrap();
+        let events_before: i64 = conn
+            .query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+            .unwrap();
+
+        let outcome = process_inbound_permission_request(
+            &mut conn,
+            &shaping.id,
+            "Bash",
+            Some(r#"{"command":"ls"}"#),
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(outcome, PermissionRequestOutcome::UnknownRun);
+        let (cards, events_after): (i64, i64) = (
+            conn.query_row("SELECT COUNT(*) FROM permission_requests", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))
+                .unwrap(),
+        );
+        assert_eq!((cards, events_after), (0, events_before));
     }
 
     #[test]

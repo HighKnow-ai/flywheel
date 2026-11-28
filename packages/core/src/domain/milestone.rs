@@ -13,7 +13,7 @@
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::{now, record_event, EventScope};
 use crate::ids::new_id;
 use crate::ranking::{rank_after, rank_before, rank_between};
@@ -201,7 +201,7 @@ pub(crate) fn update_milestone_in_tx(
     exit_test: Option<&str>,
     mut detail: serde_json::Value,
 ) -> anyhow::Result<()> {
-    assert_human_actor_in_tx(tx, actor_id)?;
+    require(tx, actor_id, Act::Shape, Record::None)?;
     let title = title.trim();
     anyhow::ensure!(!title.is_empty(), "a Milestone needs a title");
     let now = now();
@@ -341,7 +341,12 @@ pub(crate) fn set_milestone_state_in_tx(
     mut detail: serde_json::Value,
 ) -> anyhow::Result<()> {
     let now = now();
-    assert_human_actor_in_tx(tx, actor_id)?;
+    let act = if to == MilestoneState::Done {
+        Act::ConfirmExitTest
+    } else {
+        Act::Shape
+    };
+    require(tx, actor_id, act, Record::None)?;
 
     let (project_id, current, title): (String, String, String) = tx
         .query_row(
@@ -436,7 +441,7 @@ pub(crate) fn move_milestone_in_tx(
         "a Milestone cannot move before itself"
     );
     let now = now();
-    assert_human_actor_in_tx(tx, actor_id)?;
+    require(tx, actor_id, Act::Shape, Record::None)?;
 
     let (project_id, title, state, before_rank): (String, String, String, String) = tx
         .query_row(

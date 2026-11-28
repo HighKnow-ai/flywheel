@@ -34,6 +34,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 
 use crate::check_runner::{run_shell_check, ShellOutcome};
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::check::{self, record_check_run_in_tx, CheckResult, CheckRunRecord};
 use crate::domain::proposal_apply::AdrBarLines;
 use crate::domain::review::{open_review_in_tx, read_review_diff, ReviewDiff};
@@ -443,7 +444,7 @@ pub fn complete_review_run(
     batch: CheckBatch,
 ) -> anyhow::Result<ReviewRunOutcome> {
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    crate::domain::actor::assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     ensure_rerunnable(&tx, &plan.story_id)?;
     record_batch_in_tx(&tx, &batch)?;
     let epic_id: String = tx.query_row(
@@ -485,7 +486,7 @@ pub fn rerun_checks(
     actor_id: &str,
     story_id: &str,
 ) -> anyhow::Result<ReviewRunOutcome> {
-    crate::domain::actor::assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Shape, Record::None)?;
     let plan = plan_review_run(conn, story_id)?;
     let batch = run_checks(&plan)?;
     complete_review_run(conn, actor_id, &plan, batch)

@@ -16,7 +16,7 @@ use std::path::Path;
 use anyhow::{bail, Context};
 use rusqlite::{params, Connection};
 
-use crate::domain::actor::assert_human_actor;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::story::{get_story, is_allowed_transition, set_story_state, StoryState};
 use crate::domain::worktree::{record_worktree_removed, worktree_for_story};
 use crate::git;
@@ -85,7 +85,7 @@ fn wipe_worktree_and_branch(
 /// no session is live. Then removes the worktree and branch, and only once they are gone moves the
 /// Story to Dropped, so a failed removal leaves the Story where it was.
 pub fn drop_story(conn: &mut Connection, actor_id: &str, story_id: &str) -> anyhow::Result<()> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Drop, Record::Story(story_id))?;
     let story =
         get_story(conn, story_id)?.with_context(|| format!("Story {story_id:?} not found"))?;
     let from = StoryState::parse(&story.state)?;

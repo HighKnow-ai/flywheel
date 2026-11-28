@@ -3,12 +3,16 @@
 //! - Start spawns once and moves the Story to Running;
 //! - Resume of a Stopped Story reaches the same spawn and leaves the state alone;
 //! - Resume of a Story that is not Stopped is refused.
+//!
+//! Unattended mode (ADR 48): Autopilot's Start and Resume ask Authority, and a launch without a live
+//! grant is refused. The session it starts is Autopilot's and records the grant.
 
 mod common;
 
 use std::collections::HashMap;
 
 use common::{new_story, seeded_git_project, with_scratch_worktree_root};
+use flywheel_core::domain::authority::{grant_epic, withdraw_grant, AUTOPILOT_ACTOR_ID};
 use flywheel_core::domain::session::{close_session, SessionStatus};
 use flywheel_core::domain::story::{get_story, set_story_state, StoryState};
 use flywheel_core::launch::{launch, Intent, LaunchPort, Launched, Mode, Refused};
@@ -135,5 +139,89 @@ fn start_and_resume_reach_the_same_spawn() {
             assert_eq!(sent.1["runId"], outcome.run_id.as_str());
             assert_eq!(sent.1["permissionMode"], "acceptEdits");
         }
+    });
+}
+
+#[test]
+fn a_withdrawn_grant_refuses_the_next_unattended_start() {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, actor, project, _repo) = seeded_git_project();
+        let story = new_story(&mut conn, &project.id, &actor, "Granted");
+        set_story_state(&mut conn, &actor, &story.id, StoryState::Ready).unwrap();
+        let mut port = RecordingPort::default();
+        let start = Intent::Start { instruction: "" };
+
+        let Refused(no_grant) = launch(&mut conn, &mut port, &story.id, start, Mode::Unattended)
+            .expect_err("an Epic with no grant takes no unattended Start");
+        assert!(no_grant.contains("no live grant"), "{no_grant}");
+
+        grant_epic(&mut conn, &actor, &story.epic_id).unwrap();
+        withdraw_grant(&mut conn, &actor, &story.epic_id).unwrap();
+        let Refused(withdrawn) = launch(&mut conn, &mut port, &story.id, start, Mode::Unattended)
+            .expect_err("a withdrawn grant covers nothing new");
+
+        assert!(withdrawn.contains("no live grant"), "{withdrawn}");
+        assert!(port.sent.is_empty());
+        assert_eq!(session_count(&conn, &story.id), 0);
+        assert_eq!(state_of(&conn, &story.id), "ready");
+    });
+}
+
+#[test]
+fn an_unattended_start_is_autopilots_and_records_its_grant() {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, actor, project, _repo) = seeded_git_project();
+        let story = new_story(&mut conn, &project.id, &actor, "Granted");
+        set_story_state(&mut conn, &actor, &story.id, StoryState::Ready).unwrap();
+        let grant = grant_epic(&mut conn, &actor, &story.epic_id).unwrap();
+        let mut port = RecordingPort::default();
+
+        let Launched(outcome) = launch(
+            &mut conn,
+            &mut port,
+            &story.id,
+            Intent::Start { instruction: "" },
+            Mode::Unattended,
+        )
+        .expect("a granted Epic's Ready Story starts unattended");
+
+        assert_eq!(state_of(&conn, &story.id), "running");
+        assert_eq!(port.sent.len(), 1);
+        let mode: String = conn
+            .query_row(
+                "SELECT mode FROM sessions WHERE id = ?1",
+                [&outcome.run_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(mode, "unattended");
+        let mut stmt = conn
+            .prepare(
+                "SELECT actor_id, event_type, json_extract(payload, '$.grant_id') FROM events
+                 WHERE story_id = ?1 AND (event_type = 'session.launched_unattended'
+                    OR (event_type = 'story.state_changed' AND json_extract(payload, '$.after') = 'running'))",
+            )
+            .unwrap();
+        let rows: Vec<(String, String, Option<String>)> = stmt
+            .query_map([&story.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let autopilot_rows: Vec<_> = rows
+            .iter()
+            .filter(|(who, _, _)| who == AUTOPILOT_ACTOR_ID)
+            .collect();
+        assert!(
+            autopilot_rows.iter().any(|(_, event, grant_id)| event
+                == "session.launched_unattended"
+                && grant_id.as_deref() == Some(grant.id.as_str())),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .filter(|(_, event, _)| event == "story.state_changed")
+                .all(|(who, _, _)| who == AUTOPILOT_ACTOR_ID),
+            "the Start is Autopilot's, never the Developer's: {rows:?}"
+        );
     });
 }

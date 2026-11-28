@@ -2,20 +2,18 @@
 //! process-facing steps (the claude binary, the credential environment, the PATH shim, the spawn
 //! request) sit behind [`LaunchPort`], which the desktop app fulfils.
 //!
-//! Only the attended mode exists: a developer pressed Start or Resume.
+//! Two modes. Attended: a developer pressed Start or Resume. Unattended: Autopilot starts or resumes a
+//! Story under a grant; Authority decides, and the session is Autopilot's, never the Developer's.
 
 use std::collections::HashMap;
 
 use rusqlite::Connection;
 
+use crate::domain::authority::{may, Act, Principal, Record, Verdict, AUTOPILOT_ACTOR_ID};
 use crate::domain::session_kind::SessionKind;
+pub use crate::domain::session_policy::Mode;
 use crate::domain::story::StoryState;
-
-/// Who is at the keyboard when the launch happens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Attended,
-}
+use crate::domain::{record_event, EventScope};
 
 /// Why a session is launched. Each intent carries its own entry rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,16 +66,18 @@ pub fn launch(
 ) -> Result<Launched, Refused> {
     match mode {
         Mode::Attended => launch_attended(conn, port, story_id, intent),
+        Mode::Unattended => launch_unattended(conn, port, story_id, intent),
     }
 }
 
-fn launch_attended(
-    conn: &mut Connection,
-    port: &mut impl LaunchPort,
+/// The entry rule of an intent: what the Story must be before a session starts on it. Returns the
+/// instruction the session starts with.
+fn entry_rule<'a>(
+    conn: &Connection,
     story_id: &str,
-    intent: Intent<'_>,
-) -> Result<Launched, Refused> {
-    let instruction = match intent {
+    intent: Intent<'a>,
+) -> Result<&'a str, Refused> {
+    match intent {
         Intent::Start { instruction } => {
             let current = crate::domain::story::get_story(conn, story_id)
                 .map_err(|e| e.to_string())?
@@ -88,7 +88,7 @@ fn launch_attended(
                     "Start needs a Ready Story; this one is {current}"
                 )));
             }
-            instruction
+            Ok(instruction)
         }
         Intent::Resume { note } => {
             if crate::query::sessions::stopped_session_for_story(conn, story_id)
@@ -99,19 +99,123 @@ fn launch_attended(
                     "Resume needs a Stopped Story: Running, with no live session".to_string(),
                 ));
             }
-            note
+            Ok(note)
         }
-    };
+    }
+}
+
+fn launch_attended(
+    conn: &mut Connection,
+    port: &mut impl LaunchPort,
+    story_id: &str,
+    intent: Intent<'_>,
+) -> Result<Launched, Refused> {
+    let instruction = entry_rule(conn, story_id, intent)?;
     port.find_claude()?;
-    let outcome = launch_session(conn, port, story_id, SessionKind::Story, instruction)?;
+    let human = crate::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
+    let outcome = launch_session_in(
+        conn,
+        port,
+        story_id,
+        SessionKind::Story,
+        instruction,
+        &human,
+        Mode::Attended,
+    )?;
+    finish_launch(conn, story_id, intent, &human)?;
+    Ok(Launched(outcome))
+}
+
+/// Autopilot's Start or Resume. Authority decides first: no live grant on the Story's Epic, no
+/// launch. The grant's id goes into the `session.launched` event, so the session traces back to the
+/// Developer's acceptance of the Epic.
+fn launch_unattended(
+    conn: &mut Connection,
+    port: &mut impl LaunchPort,
+    story_id: &str,
+    intent: Intent<'_>,
+) -> Result<Launched, Refused> {
+    let act = match intent {
+        Intent::Start { .. } => Act::Start,
+        Intent::Resume { .. } => Act::Resume,
+    };
+    let grant_id = match may(conn, &Principal::Autopilot, act, Record::Story(story_id)) {
+        Verdict::Allowed {
+            grant_id: Some(grant_id),
+        } => grant_id,
+        Verdict::Allowed { grant_id: None } => {
+            return Err(Refused("an unattended launch needs a grant".to_string()))
+        }
+        Verdict::Refused(refusal) => return Err(Refused(refusal.to_string())),
+    };
+    let instruction = entry_rule(conn, story_id, intent)?;
+    port.find_claude()?;
+    let outcome = launch_session_in(
+        conn,
+        port,
+        story_id,
+        SessionKind::Story,
+        instruction,
+        AUTOPILOT_ACTOR_ID,
+        Mode::Unattended,
+    )?;
+    finish_launch(conn, story_id, intent, AUTOPILOT_ACTOR_ID)?;
+    record_launched(conn, story_id, &outcome.run_id, &grant_id).map_err(|e| e.to_string())?;
+    Ok(Launched(outcome))
+}
+
+/// After the spawn went out: a Start moves the Story to Running, and a session on a Parked Story
+/// ends its parking. `actor_id` is who launched.
+fn finish_launch(
+    conn: &mut Connection,
+    story_id: &str,
+    intent: Intent<'_>,
+    actor_id: &str,
+) -> Result<(), String> {
     if matches!(intent, Intent::Start { .. }) {
-        let human = crate::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
-        crate::domain::story::set_story_state(conn, &human, story_id, StoryState::Running)
+        crate::domain::story::set_story_state(conn, actor_id, story_id, StoryState::Running)
             .map_err(|e| {
                 format!("the session started, but the Story could not move to Running: {e}")
             })?;
     }
-    Ok(Launched(outcome))
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    crate::domain::session_policy::clear_parked_in_tx(&tx, story_id, actor_id)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn record_launched(
+    conn: &mut Connection,
+    story_id: &str,
+    run_id: &str,
+    grant_id: &str,
+) -> anyhow::Result<()> {
+    let tx = conn.transaction()?;
+    let (project_id, epic_id): (String, String) = tx.query_row(
+        "SELECT project_id, epic_id FROM stories WHERE id = ?1",
+        rusqlite::params![story_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    record_event(
+        &tx,
+        &project_id,
+        "session",
+        run_id,
+        EventScope {
+            story_id: Some(story_id),
+            epic_id: Some(&epic_id),
+        },
+        AUTOPILOT_ACTOR_ID,
+        "session.launched_unattended",
+        &serde_json::json!({
+            "field": "session", "before": null, "after": run_id,
+            "grant_id": grant_id,
+            "label": "Autopilot started an unattended session",
+        }),
+        &crate::domain::now(),
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// The session row and the spawn, with no entry rule: for a caller whose own state move already
@@ -123,11 +227,33 @@ pub fn launch_session(
     kind: SessionKind,
     instruction: &str,
 ) -> Result<StartRunOutcome, String> {
+    let human = crate::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
+    launch_session_in(
+        conn,
+        port,
+        story_id,
+        kind,
+        instruction,
+        &human,
+        Mode::Attended,
+    )
+}
+
+/// [`launch_session`] for a session `initiator_id` starts in `mode`.
+pub fn launch_session_in(
+    conn: &mut Connection,
+    port: &mut impl LaunchPort,
+    story_id: &str,
+    kind: SessionKind,
+    instruction: &str,
+    initiator_id: &str,
+    mode: Mode,
+) -> Result<StartRunOutcome, String> {
     let PreparedLaunch {
         outcome,
         repo_path,
         env,
-    } = prepare_launch(conn, port, story_id, kind, instruction)?;
+    } = prepare_launch_in(conn, port, story_id, kind, instruction, initiator_id, mode)?;
     spawn_prepared_run(conn, port, &outcome, env, kind, &repo_path)?;
     Ok(outcome)
 }
@@ -223,9 +349,29 @@ pub fn prepare_launch(
     kind: SessionKind,
     instruction: &str,
 ) -> Result<PreparedLaunch, String> {
-    let initiator_id =
-        crate::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
+    let human = crate::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
+    prepare_launch_in(
+        conn,
+        port,
+        story_id,
+        kind,
+        instruction,
+        &human,
+        Mode::Attended,
+    )
+}
 
+/// [`prepare_launch`] for a session `initiator_id` starts in `mode`. The session row records the mode,
+/// which the session policy reads for every request the session reports.
+pub fn prepare_launch_in(
+    conn: &mut Connection,
+    port: &mut impl LaunchPort,
+    story_id: &str,
+    kind: SessionKind,
+    instruction: &str,
+    initiator_id: &str,
+    mode: Mode,
+) -> Result<PreparedLaunch, String> {
     // Resolve the credential BEFORE any session/worktree state is created (D-39, T-02-42): a
     // missing API key must never leave behind a `running` row and a worktree nothing spawns into.
     // `repo_path` keys the per-repository spawn floor (D-52).
@@ -265,8 +411,13 @@ pub fn prepare_launch(
         story_id,
         kind.launch_policy().permission_mode,
         instruction,
-        &initiator_id,
+        initiator_id,
     )?;
+    conn.execute(
+        "UPDATE sessions SET mode = ?1 WHERE id = ?2",
+        rusqlite::params![mode.as_str(), outcome.run_id],
+    )
+    .map_err(|e| fail_launch(conn, &outcome.run_id, e.to_string()))?;
     Ok(PreparedLaunch {
         outcome,
         repo_path,

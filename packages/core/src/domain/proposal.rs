@@ -16,7 +16,7 @@
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::proposal_apply::{apply_in_tx, validate_payload, Accepted, Applied};
 use crate::domain::session::ShapingSubject;
 use crate::domain::stage::open_stage;
@@ -806,7 +806,7 @@ pub(crate) fn decide_in_tx(
     decision: Decision,
     now: &str,
 ) -> anyhow::Result<Applied> {
-    assert_human_actor_in_tx(tx, actor_id)?;
+    require(tx, actor_id, Act::DecideProposal, Record::None)?;
     let mut p = get_proposal(tx, proposal_id)?
         .with_context(|| format!("Proposal {proposal_id:?} not found"))?;
     anyhow::ensure!(

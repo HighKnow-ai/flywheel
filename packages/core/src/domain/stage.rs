@@ -24,7 +24,7 @@ use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use crate::domain::acceptance_criterion::criteria_for_story;
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::epic::{set_epic_state_in_tx, EpicState};
 use crate::domain::milestone::{set_milestone_state_in_tx, MilestoneState};
 use crate::domain::proposal::count_undecided_proposals_in_stage;
@@ -528,7 +528,7 @@ pub fn close_stage(
 ) -> anyhow::Result<StageClosed> {
     let at = now();
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::CloseStage, Record::None)?;
     let status = stage_status(&tx, stage_id)?;
     let stage = &status.stage;
     anyhow::ensure!(

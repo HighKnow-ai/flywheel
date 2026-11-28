@@ -14,7 +14,8 @@
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::domain::actor::{assert_human_actor, system_actor};
+use crate::domain::actor::system_actor;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::{now, record_event, EventScope};
 
 /// The longest note, in characters.
@@ -57,7 +58,7 @@ pub fn record_note(
     story_id: &str,
     body: &str,
 ) -> anyhow::Result<SessionNote> {
-    assert_human_actor(conn, actor_id)?;
+    require(conn, actor_id, Act::Shape, Record::None)?;
     let body = validate_note(body)?;
     let (session_id, project_id, epic_id, key): (String, String, String, String) = conn
         .query_row(

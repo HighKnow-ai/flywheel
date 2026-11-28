@@ -13,7 +13,7 @@
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::{allocate_key, now, record_event, EventScope};
 use crate::ids::new_id;
 use crate::ranking::rank_after;
@@ -353,7 +353,12 @@ pub(crate) fn set_epic_state_in_tx(
     mut detail: serde_json::Value,
 ) -> anyhow::Result<()> {
     let now = now();
-    assert_human_actor_in_tx(tx, actor_id)?;
+    let act = if to == EpicState::Done {
+        Act::ConfirmExitTest
+    } else {
+        Act::Shape
+    };
+    require(tx, actor_id, act, Record::None)?;
     let (project_id, current, key): (String, String, String) = tx
         .query_row(
             "SELECT project_id, state, key FROM epics WHERE id = ?1",

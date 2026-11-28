@@ -399,7 +399,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 
 ### Authority and grants
 
-- **Principle 3** in `PRODUCT.md` reads: "The Developer decides once, upfront, and can withdraw it." Accepting an Epic Proposal writes a **grant** ([ADR draft 1](autopilot/adr-drafts/1-an-accepted-epic-grants-autopilot-its-stories-acts.md)).
+- **Principle 3** in `PRODUCT.md` reads: "The Developer decides once, upfront, and can withdraw it." Accepting an Epic Proposal writes a **grant** ([ADR 46](adr/0046-an-accepted-epic-grants-autopilot-its-stories-acts.md)).
 - **One Authority module** decides every act for two principals: Cyril, and Autopilot acting under a grant.
 - **A grant covers four acts** for the Stories of its Epic: Start; Accept criterion, only on a passing Check in the run of record; Take a correction; Merge through the Merge gate.
 - **A grant never covers** a Gated action, a decision on a Proposal, Close Stage, Make Ready, Confirm exit test, Drop, or the merge of a prepare-only Story.
@@ -437,7 +437,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 
 ### Running and landing
 
-- **One Story is one unattended `claude -p` session** in its own checkout. An unattended session has no permission prompt tool, and a request it cannot get parks the Story ([ADR draft 6](autopilot/adr-drafts/6-one-session-policy-decides-ask-deny-or-park.md)). Both the Developer's Start and the Dispatcher launch through one interface ([ADR draft 2](autopilot/adr-drafts/2-a-story-launches-from-the-core-attended-or-unattended.md)).
+- **One Story is one unattended `claude -p` session** in its own checkout. An unattended session reports each request through the permission prompt tool. The core allows what a standing rule allows, and any other request parks the Story ([ADR 48](adr/0048-one-session-policy-decides-ask-deny-or-park.md)). Both the Developer's Start and the Dispatcher launch through one interface ([ADR draft 2](autopilot/adr-drafts/2-a-story-launches-from-the-core-attended-or-unattended.md)).
 - **The session cap** is fleet-wide (default 4), with round-robin between projects. Autopilot slows on a rate-limit warning, holds on a rejection until the reset, and starts nothing past 70% of the weekly limit. Resuming after the reset is Autopilot's, not Cyril's.
 - **The Dispatcher** starts the next Ready Story within the cap.
 - **The Batcher** puts green Stories on one branch, behind one pull request and one Merge gate run. A Landing carries 1 to N Stories, and Cyril's Merge is a Landing of one ([ADR draft 3](autopilot/adr-drafts/3-a-landing-carries-one-or-more-stories.md)).
@@ -450,7 +450,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 - A Story that fails at In review goes back to Running with a Correction record: the verdict, the reason, the evidence and the scope of the fix.
 - A third correction raises an **Escalation**, a Needs you item, because the Story rather than its session is wrong.
 - **Parked** is a Story set aside because it needs a one-way decision that no record answers. Its reason is the request.
-- **The Run ledger** is one append-only record of every Check result, Agent review, Merge gate result, Correction record and skip. It replaces `check_runs` and keeps ADR 0012's meaning ([ADR draft 5](autopilot/adr-drafts/5-the-run-ledger-holds-every-verdict.md)). A core write returns its change notices ([ADR 45](adr/0045-every-board-emit-goes-through-one-checked-host-loop.md)).
+- **The Run ledger** is one append-only record of every Check result, Agent review, Merge gate result, Correction record and skip. It replaces `check_runs` and keeps ADR 0012's meaning ([ADR 47](adr/0047-the-run-ledger-holds-every-verdict.md)). A core write returns its change notices ([ADR 45](adr/0045-every-board-emit-goes-through-one-checked-host-loop.md)).
 
 ### Needs you kinds and the board
 

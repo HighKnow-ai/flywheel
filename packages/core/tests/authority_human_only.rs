@@ -25,9 +25,8 @@ use std::path::{Path, PathBuf};
 use flywheel_core::domain::acceptance_criterion::{
     accept_criterion, create_criterion, unaccept_criterion,
 };
-use flywheel_core::domain::actor::{
-    assert_human_actor, assert_human_actor_in_tx, local_human_actor_id, system_actor,
-};
+use flywheel_core::domain::actor::{local_human_actor_id, system_actor};
+use flywheel_core::domain::authority::{act_of_move, require, Act, Record};
 use flywheel_core::domain::check::{remove_check, set_check};
 use flywheel_core::domain::epic::{set_epic_state, EpicState};
 use flywheel_core::domain::milestone::{
@@ -662,7 +661,7 @@ fn the_hand_off_is_the_only_story_move_an_agent_may_make() {
                 && (from, to) != (StoryState::Running, StoryState::InReview)
             {
                 assert!(
-                    flywheel_core::domain::story::is_human_transition(from, to),
+                    act_of_move(from, to).is_some(),
                     "{from:?} -> {to:?} must be the developer's"
                 );
             }
@@ -741,25 +740,35 @@ fn the_helper_accepts_only_a_human_and_names_what_it_refused() {
     let agent = agent_actor_id(&conn).unwrap();
     let system = system_actor(&conn).unwrap().id;
 
-    assert_human_actor(&conn, &human).expect("a human actor must pass");
+    require(&conn, &human, Act::Shape, Record::None).expect("a human actor must pass");
 
     let tx = conn.transaction().unwrap();
-    assert_human_actor_in_tx(&tx, &human).expect("a human actor must pass inside a transaction");
+    require(&tx, &human, Act::Shape, Record::None)
+        .expect("a human actor must pass inside a transaction");
 
-    let agent_err = format!("{:#}", assert_human_actor_in_tx(&tx, &agent).unwrap_err());
+    let agent_err = format!(
+        "{:#}",
+        require(&tx, &agent, Act::Shape, Record::None).unwrap_err()
+    );
     assert!(
         agent_err.contains(&agent) && agent_err.contains("agent"),
         "must name the id and its type: {agent_err}"
     );
 
-    let system_err = format!("{:#}", assert_human_actor_in_tx(&tx, &system).unwrap_err());
+    let system_err = format!(
+        "{:#}",
+        require(&tx, &system, Act::Shape, Record::None).unwrap_err()
+    );
     assert!(
         system_err.contains(&system) && system_err.contains("system"),
         "must name the id and its type: {system_err}"
     );
 
     for missing in ["", "no-such-actor"] {
-        let err = format!("{:#}", assert_human_actor_in_tx(&tx, missing).unwrap_err());
+        let err = format!(
+            "{:#}",
+            require(&tx, missing, Act::Shape, Record::None).unwrap_err()
+        );
         assert!(
             err.contains("not found"),
             "{missing:?} must be refused as not found: {err}"

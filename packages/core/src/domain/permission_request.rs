@@ -181,6 +181,12 @@ pub fn create_pending_request(
     let tx = conn.transaction()?;
 
     let (story_id, project_id, _) = crate::domain::session::story_session(&tx, session_id)?;
+    // A card is the answer Ask, and only the session policy gives it.
+    let request = crate::domain::session_policy::request_of(tool_name, destructive_category);
+    let answer = crate::domain::session_policy::answer_for_session(&tx, session_id, request)?;
+    if answer != Some(crate::domain::session_policy::Answer::Ask) {
+        bail!("create_pending_request refused: the session policy answers {answer:?}, not Ask");
+    }
     let epic_id: Option<String> = tx
         .query_row(
             "SELECT epic_id FROM stories WHERE id = ?1",

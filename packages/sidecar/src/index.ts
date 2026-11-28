@@ -46,6 +46,8 @@ interface PermissionAnswerRequest {
   decision: "allow" | "deny";
   /** Issue #100: the developer's answers, when the held call was an `AskUserQuestion`. */
   answers?: Record<string, string>;
+  /** The reason the core gives the agent for a `deny` (a Parked Story, a refused request). */
+  message?: string;
 }
 
 /** Issues #52, #53: the Rust core's answer to one held board tool call — its result
@@ -226,7 +228,7 @@ async function handleRequest(request: SidecarRequest): Promise<void> {
       // thing that ever settles a held permission-prompt tool call (RESEARCH.md pitfall 4: the
       // sidecar itself decides nothing).
       try {
-        adapter.resolvePermission(request.runId, request.requestId, request.decision, request.answers);
+        adapter.resolvePermission(request.runId, request.requestId, request.decision, request.answers, request.message);
         emitAck(request.id, true);
       } catch (err: unknown) {
         emitAck(request.id, false, String(err));

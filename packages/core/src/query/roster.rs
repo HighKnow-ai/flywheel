@@ -5,7 +5,7 @@
 //! One literal statement, [`ROSTER_ROWS_SQL`], walking indexes only (`idx_epics_milestone_rank`,
 //! `idx_stories_epic_rank`, `idx_sessions_story_started`, `idx_permission_requests_session_status`,
 //! `idx_tasks_story_rank`, `idx_tasks_one_doing_per_story`, `idx_acceptance_criteria_story_rank`,
-//! `idx_check_runs_check_started`, `idx_reviews_story_opened`, `idx_reviews_one_open_per_story`):
+//! `idx_run_ledger_check_started`, `idx_reviews_story_opened`, `idx_reviews_one_open_per_story`):
 //!
 //! - **Attention** as the Milestone header counts it (`query::progress`): Stopped when a Running
 //!   Story's latest session is dead (it never handed off), else Waiting on you when a live session of
@@ -70,10 +70,10 @@ pub const ROSTER_ROWS_SQL: &str = concat!("SELECT s.id, \
         (SELECT t.title FROM tasks t WHERE t.story_id = s.id AND t.state = 'doing'), \
         (SELECT COUNT(*) FROM acceptance_criteria c WHERE c.story_id = s.id AND (c.accepted_by IS NOT NULL \
             OR EXISTS (SELECT 1 FROM checks k \
-                JOIN check_runs cr ON cr.id = (SELECT id FROM check_runs WHERE check_id = k.id \
+                JOIN run_ledger cr ON cr.id = (SELECT id FROM run_ledger WHERE check_id = k.id AND kind = 'check' \
                     AND started_at >= k.updated_at ORDER BY started_at DESC, id DESC LIMIT 1) \
-                WHERE k.criterion_id = c.id AND cr.result = 'passed' \
-                AND (handed_off.head_sha IS NULL OR cr.commit_sha = handed_off.head_sha) \
+                WHERE k.criterion_id = c.id AND cr.verdict = 'passed' \
+                AND (handed_off.head_sha IS NULL OR cr.head_sha = handed_off.head_sha) \
                 AND (k.stale_since IS NULL OR cr.started_at >= k.stale_since)))), \
         (SELECT COUNT(*) FROM acceptance_criteria c WHERE c.story_id = s.id), \
         (SELECT COUNT(*) FROM tasks t WHERE t.story_id = s.id AND t.state = 'done'), \

@@ -181,6 +181,12 @@ pub fn record_ending_in_tx(
     ending: EndingReason,
     actor_id: &str,
 ) -> anyhow::Result<()> {
+    // A session the policy parked ended on purpose, whatever the kill looked like.
+    let ending = if crate::domain::session_policy::parked_session(tx, session_id)? {
+        EndingReason::EndedWithoutHandOff
+    } else {
+        ending
+    };
     tx.execute(
         "UPDATE sessions SET ending_reason = ?1 WHERE id = ?2",
         params![ending.as_str(), session_id],

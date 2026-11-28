@@ -27,7 +27,7 @@ use anyhow::{bail, Context};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::proposal::{
     accept_proposal_in_tx, file_proposal_in_tx, NewProposal, ProposalTarget, ProposalVerb,
 };
@@ -836,7 +836,7 @@ pub fn answer_round_question(
 ) -> anyhow::Result<AnswerOutcome> {
     let at = now();
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     let place = question_place(&tx, question_id)?;
     if place.round_state != "open" {
         bail!(
@@ -866,7 +866,7 @@ pub fn accept_all_recommended(
 ) -> anyhow::Result<AnswerOutcome> {
     let at = now();
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    require(&tx, actor_id, Act::Shape, Record::None)?;
     let (number, state): (i64, String) = tx
         .query_row(
             "SELECT number, state FROM rounds WHERE id = ?1",

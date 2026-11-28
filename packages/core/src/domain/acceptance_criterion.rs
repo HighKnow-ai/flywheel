@@ -14,7 +14,7 @@
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
-use crate::domain::actor::assert_human_actor_in_tx;
+use crate::domain::authority::{require, Act, Record};
 use crate::domain::{now, record_event, EventScope};
 use crate::ids::new_id;
 use crate::ranking::rank_after;
@@ -240,7 +240,12 @@ fn write_acceptance(
 ) -> anyhow::Result<()> {
     let now = now();
     let tx = conn.transaction()?;
-    assert_human_actor_in_tx(&tx, actor_id)?;
+    let act = if accept {
+        Act::AcceptCriterion
+    } else {
+        Act::Shape
+    };
+    require(&tx, actor_id, act, Record::Criterion(criterion_id))?;
     let (story_id, epic_id, project_id) = criterion_scope(&tx, criterion_id)?;
     if accept {
         tx.execute(
