@@ -61,7 +61,7 @@ use crate::domain::milestone::{
 use crate::domain::proposal::{ProposalTarget, ProposalVerb};
 use crate::domain::story::{
     create_story_in_tx, set_runs_after_in_tx, set_story_rank_in_tx, set_story_state_in_tx,
-    StoryState,
+    update_story_in_tx, StoryState,
 };
 
 /// The longest an Epic spec field may be: what the desktop's `epic_update` accepts too.
@@ -997,6 +997,8 @@ pub enum Applied {
     StoryMoved { story_id: String },
     /// A Story was retired: Dropped (issue #127).
     StoryRetired { story_id: String },
+    /// A Story's title or description was rewritten from an edit made on the forge (issue #2118).
+    StoryAmended { story_id: String },
     /// A criterion was created on its Story, with its Check when it carried one (issue #128).
     CriterionCreated {
         criterion_id: String,
@@ -1067,6 +1069,13 @@ pub(crate) fn apply_in_tx(
                 story_id: story_id.to_string(),
             });
         }
+        (ProposalVerb::Amend, ProposalTarget::Story) if is_forge_edit(payload) => {
+            let story_id = accepted
+                .target_id
+                .context("an amendment names the Story it amends")?;
+            story_in_epic(tx, story_id, accepted.epic_id)?;
+            return apply_forge_story_edit(tx, actor_id, story_id, payload);
+        }
         (ProposalVerb::Retire, ProposalTarget::Story) => {
             let story_id = accepted
                 .target_id
@@ -1132,6 +1141,44 @@ pub(crate) fn apply_in_tx(
     Ok(Applied::SpecChange {
         epic_id: epic_id.to_string(),
         field: change.field,
+    })
+}
+
+/// Accept a Story edit made on the forge: the title, or the description in the issue's `## Description`
+/// section. The criteria, the state, the milestone and the parent are not changed by an accepted edit:
+/// the criteria are judged on, and the others are the board's own. The mirror then writes the new text
+/// to the issue, as for any other change of the Story.
+fn apply_forge_story_edit(
+    tx: &Transaction,
+    actor_id: &str,
+    story_id: &str,
+    payload: &Value,
+) -> anyhow::Result<Applied> {
+    let text = payload
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let (title, description): (String, Option<String>) = tx.query_row(
+        "SELECT title, description FROM stories WHERE id = ?1",
+        params![story_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (title, description) = match payload.get("field").and_then(Value::as_str) {
+        Some("title") => (text.to_string(), description),
+        Some("body") => {
+            let found = crate::domain::issue_mirror_poll::sections(text)
+                .into_iter()
+                .find(|(heading, _)| heading == "Description");
+            match found {
+                Some((_, section)) => (title, Some(section).filter(|d| !d.is_empty())),
+                None => return Ok(Applied::RecordedOnly),
+            }
+        }
+        _ => return Ok(Applied::RecordedOnly),
+    };
+    update_story_in_tx(tx, actor_id, story_id, &title, description.as_deref())?;
+    Ok(Applied::StoryAmended {
+        story_id: story_id.to_string(),
     })
 }
 

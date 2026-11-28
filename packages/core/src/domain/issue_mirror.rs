@@ -218,6 +218,8 @@ struct Desired {
     label: String,
     close: Option<CloseReason>,
     parent_epic_id: Option<String>,
+    /// The title of the Milestone the record sits in.
+    milestone: Option<String>,
 }
 
 impl Desired {
@@ -258,7 +260,9 @@ fn desired(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<Des
         Kind::Epic => {
             let row = conn
                 .query_row(
-                    "SELECT key, title, problem, scope, out_of_scope, exit_test, state FROM epics WHERE id = ?1",
+                    "SELECT key, title, problem, scope, out_of_scope, exit_test, state, \
+                            (SELECT m.title FROM milestones m WHERE m.id = epics.milestone_id) \
+                     FROM epics WHERE id = ?1",
                     params![id],
                     |r| {
                         Ok((
@@ -266,11 +270,14 @@ fn desired(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<Des
                             r.get::<_, String>(1)?,
                             [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?],
                             r.get::<_, String>(6)?,
+                            r.get::<_, Option<String>>(7)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((key, title, [problem, scope, out_of_scope, exit_test], state)) = row else {
+            let Some((key, title, [problem, scope, out_of_scope, exit_test], state, milestone)) =
+                row
+            else {
                 return Ok(None);
             };
             if state == "shaping" {
@@ -292,12 +299,16 @@ fn desired(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<Des
                 label: format!("flywheel:{state}"),
                 close,
                 parent_epic_id: None,
+                milestone,
             }))
         }
         Kind::Story => {
             let row = conn
                 .query_row(
-                    "SELECT key, title, description, state, epic_id FROM stories WHERE id = ?1",
+                    "SELECT key, title, description, state, epic_id, \
+                            (SELECT m.title FROM epics e JOIN milestones m ON m.id = e.milestone_id \
+                              WHERE e.id = stories.epic_id) \
+                     FROM stories WHERE id = ?1",
                     params![id],
                     |r| {
                         Ok((
@@ -306,11 +317,12 @@ fn desired(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<Des
                             r.get::<_, Option<String>>(2)?,
                             r.get::<_, String>(3)?,
                             r.get::<_, String>(4)?,
+                            r.get::<_, Option<String>>(5)?,
                         ))
                     },
                 )
                 .optional()?;
-            let Some((key, title, description, state, epic_id)) = row else {
+            let Some((key, title, description, state, epic_id, milestone)) = row else {
                 return Ok(None);
             };
             if state == "shaping" {
@@ -336,6 +348,7 @@ fn desired(conn: &Connection, kind: Kind, id: &str) -> anyhow::Result<Option<Des
                 label: format!("flywheel:{state}"),
                 close,
                 parent_epic_id: Some(epic_id),
+                milestone,
             }))
         }
     }
@@ -346,12 +359,13 @@ pub(crate) struct Synced {
     pub(crate) label: String,
     pub(crate) closed_reason: Option<CloseReason>,
     pub(crate) parent_linked: bool,
+    pub(crate) milestone: Option<String>,
 }
 
 pub(crate) fn synced(conn: &Connection, record_id: &str) -> anyhow::Result<Option<Synced>> {
     Ok(conn
         .query_row(
-            "SELECT content, label, closed_reason, parent_linked FROM mirror_synced WHERE record_id = ?1",
+            "SELECT content, label, closed_reason, parent_linked, milestone FROM mirror_synced WHERE record_id = ?1",
             params![record_id],
             |r| {
                 Ok(Synced {
@@ -362,6 +376,7 @@ pub(crate) fn synced(conn: &Connection, record_id: &str) -> anyhow::Result<Optio
                         .as_deref()
                         .and_then(CloseReason::parse),
                     parent_linked: r.get::<_, i64>(3)? == 1,
+                    milestone: r.get(4)?,
                 })
             },
         )
@@ -427,6 +442,9 @@ pub fn plan(conn: &Connection, project_id: &str) -> anyhow::Result<usize> {
             }
             if kind == Kind::Story && !have.parent_linked {
                 queued += enqueue(conn, project_id, kind, &id, "link_parent")?;
+            }
+            if have.milestone != want.milestone {
+                queued += enqueue(conn, project_id, kind, &id, "milestone")?;
             }
         }
     }
@@ -509,6 +527,30 @@ fn ensure_label(
     Ok(())
 }
 
+fn ensure_milestone(
+    conn: &Connection,
+    forge: &dyn IssueForge,
+    pacer: &mut Pacer,
+    project_id: &str,
+    target: &MirrorTarget,
+    title: &str,
+) -> anyhow::Result<()> {
+    let known: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM mirror_milestones WHERE project_id = ?1 AND title = ?2)",
+        params![project_id, title],
+        |r| r.get(0),
+    )?;
+    if known {
+        return Ok(());
+    }
+    pacer.paced(|| forge.ensure_milestone(target, title))?;
+    conn.execute(
+        "INSERT OR IGNORE INTO mirror_milestones (project_id, title) VALUES (?1, ?2)",
+        params![project_id, title],
+    )?;
+    Ok(())
+}
+
 /// Make one owed write. `Ok(true)` when the board changed (an issue number was stored).
 fn apply(
     conn: &Connection,
@@ -536,14 +578,29 @@ fn apply(
             } else {
                 None
             };
-            let (number, content, label) = match found {
-                Some(number) => (number, String::new(), String::new()),
+            let (number, content, label, milestone) = match found {
+                Some(number) => (number, String::new(), String::new(), None),
                 None => {
                     ensure_label(conn, forge, pacer, project_id, target, &want.label)?;
+                    if let Some(title) = &want.milestone {
+                        ensure_milestone(conn, forge, pacer, project_id, target, title)?;
+                    }
                     let body = sent_body(&want.body, &row.record_id);
-                    let number = pacer
-                        .paced(|| forge.create_issue(target, &want.title, &body, &want.label))?;
-                    (number, want.content(), want.label.clone())
+                    let number = pacer.paced(|| {
+                        forge.create_issue(
+                            target,
+                            &want.title,
+                            &body,
+                            &want.label,
+                            want.milestone.as_deref(),
+                        )
+                    })?;
+                    (
+                        number,
+                        want.content(),
+                        want.label.clone(),
+                        want.milestone.clone(),
+                    )
                 }
             };
             let tx = conn.unchecked_transaction()?;
@@ -555,8 +612,8 @@ fn apply(
                 params![number as i64, row.record_id],
             )?;
             tx.execute(
-                "INSERT OR REPLACE INTO mirror_synced (record_id, record_kind, project_id, content, label) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![row.record_id, row.kind.as_str(), project_id, content, label],
+                "INSERT OR REPLACE INTO mirror_synced (record_id, record_kind, project_id, content, label, milestone) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![row.record_id, row.kind.as_str(), project_id, content, label, milestone],
             )?;
             tx.commit()?;
             Ok(true)
@@ -614,6 +671,21 @@ fn apply(
             conn.execute(
                 "UPDATE mirror_synced SET parent_linked = 1 WHERE record_id = ?1",
                 params![row.record_id],
+            )?;
+            Ok(false)
+        }
+        ("milestone", Some(number)) => {
+            let have = synced(conn, &row.record_id)?.context("the record has no synced state")?;
+            if have.milestone == want.milestone {
+                return Ok(false);
+            }
+            if let Some(title) = &want.milestone {
+                ensure_milestone(conn, forge, pacer, project_id, target, title)?;
+            }
+            pacer.paced(|| forge.set_milestone(target, number, want.milestone.as_deref()))?;
+            conn.execute(
+                "UPDATE mirror_synced SET milestone = ?1 WHERE record_id = ?2",
+                params![want.milestone, row.record_id],
             )?;
             Ok(false)
         }

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { exportCommit, resolveCommit } from "../build-under-test.mjs";
@@ -14,8 +14,16 @@ import { checkBoard } from "../preflight-checks.mjs";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.resolve(here, "..", "build-under-test.mjs");
 
+const made = [];
+
+after(() => {
+  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function tmpDir() {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "but-test-")));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "but-test-")));
+  made.push(dir);
+  return dir;
 }
 
 function sqliteFile(file, extra = "") {

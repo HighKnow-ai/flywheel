@@ -90,35 +90,36 @@ fn the_mirror_is_off_by_default_and_a_project_writes_nothing() {
 }
 
 #[test]
-fn an_epic_with_two_stories_costs_one_label_and_five_writes() {
+fn an_epic_with_two_stories_costs_one_label_one_milestone_and_five_writes() {
     let f = fixture();
     let forge = FakeIssueForge::new(100);
     let changed = run_mirror(&f.conn, &forge, fast());
 
     let log = forge.log();
-    assert_eq!(log.len(), 6, "{log:#?}");
+    assert_eq!(log.len(), 7, "{log:#?}");
     assert_eq!(log[0], Write::Label("flywheel:ready".into()));
+    assert_eq!(log[1], Write::Milestone("M".into()));
     assert!(
-        matches!(&log[1], Write::Create { number: 100, title, label, .. } if title == "Mirror it" && label == "flywheel:ready")
+        matches!(&log[2], Write::Create { number: 100, title, label, milestone, .. } if title == "Mirror it" && label == "flywheel:ready" && milestone.as_deref() == Some("M"))
     );
-    assert!(matches!(&log[2], Write::Create { number: 101, title, .. } if title == "First"));
+    assert!(matches!(&log[3], Write::Create { number: 101, title, .. } if title == "First"));
     assert_eq!(
-        log[3],
+        log[4],
         Write::SubIssue {
             parent: 100,
             child: 101
         }
     );
-    assert!(matches!(&log[4], Write::Create { number: 102, .. }));
+    assert!(matches!(&log[5], Write::Create { number: 102, .. }));
     assert_eq!(
-        log[5],
+        log[6],
         Write::SubIssue {
             parent: 100,
             child: 102
         }
     );
 
-    let Write::Create { body, .. } = &log[2] else {
+    let Write::Create { body, .. } = &log[3] else {
         unreachable!()
     };
     assert!(
@@ -133,7 +134,7 @@ fn an_epic_with_two_stories_costs_one_label_and_five_writes() {
     assert_eq!(changed.len(), 1);
 
     run_mirror(&f.conn, &forge, fast());
-    assert_eq!(forge.log().len(), 6, "a second pass owes nothing");
+    assert_eq!(forge.log().len(), 7, "a second pass owes nothing");
 }
 
 #[test]
@@ -171,7 +172,7 @@ fn a_failed_write_stays_queued_and_is_retried() {
     assert_eq!((attempts, error.as_str()), (1, "the forge is down"));
 
     run_mirror(&f.conn, &forge, fast());
-    assert_eq!(forge.log().len(), 6);
+    assert_eq!(forge.log().len(), 7);
     assert_eq!(queued(&f.conn), 0);
 }
 

@@ -23,11 +23,11 @@ use crate::domain::issue_mirror_intake as intake;
 use crate::domain::proposal::{file_proposal_in_tx, NewProposal, ProposalTarget, ProposalVerb};
 use crate::domain::proposal_apply::SpecField;
 use crate::domain::{now, record_event, EventScope};
-use crate::issue_forge::{IssueForge, IssueView, MirrorTarget, Poll, POLL_PAGE};
+use crate::issue_forge::{IssueForge, IssueView, MirrorTarget, Parent, Poll};
 use crate::timestamp::{elapsed_between, now_rfc3339, parse_rfc3339};
 
-/// The writes one put-back makes: a comment, the edit, and a reopen or a close.
-const WRITES_PER_PUT_BACK: usize = 3;
+/// The writes one put-back makes: a comment, the edit, a reopen or a close, a milestone and a parent.
+const WRITES_PER_PUT_BACK: usize = 5;
 
 /// What differs between the forge and what Flywheel last wrote.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -41,6 +41,10 @@ struct Drift {
     closed_on_forge: bool,
     /// The forge reopened an issue the board holds closed.
     reopened_on_forge: bool,
+    /// The milestone the forge shows, when it is not the board's.
+    milestone: Option<Option<String>>,
+    /// The parent the forge shows, when it is not the board's.
+    parent: Option<Parent>,
 }
 
 impl Drift {
@@ -62,6 +66,12 @@ impl Drift {
         if self.closed_on_forge || self.reopened_on_forge {
             fields.push("open or closed state");
         }
+        if self.milestone.is_some() {
+            fields.push("milestone");
+        }
+        if self.parent.is_some() {
+            fields.push("parent");
+        }
         fields
     }
 }
@@ -70,7 +80,10 @@ fn plain(text: &str) -> String {
     text.replace("\r\n", "\n").trim().to_string()
 }
 
-fn drift(issue: &IssueView, have: &Synced, record_id: &str) -> Drift {
+/// `parent` is `None` for a Story whose link is not made yet, which is not checked. Otherwise it is the
+/// issue the board's parent record has, if any. A forge that does not say what the parent is, is not
+/// read as having none.
+fn drift(issue: &IssueView, have: &Synced, record_id: &str, parent: Option<Option<u64>>) -> Drift {
     let (title, body) = split_content(&have.content);
     let mut found = Drift::default();
     if plain(&issue.title) != plain(title) {
@@ -95,11 +108,20 @@ fn drift(issue: &IssueView, have: &Synced, record_id: &str) -> Drift {
         (false, true) => found.reopened_on_forge = true,
         _ => {}
     }
+    if issue.milestone != have.milestone {
+        found.milestone = Some(issue.milestone.clone());
+    }
+    if let Some(parent) = parent {
+        let expected = parent.map_or(Parent::NoParent, Parent::Issue);
+        if issue.parent != Parent::Unknown && issue.parent != expected {
+            found.parent = Some(issue.parent);
+        }
+    }
     found
 }
 
 /// The text of each `## heading` section of a mirrored body.
-fn sections(body: &str) -> Vec<(String, String)> {
+pub(crate) fn sections(body: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for line in plain(body).lines() {
         match line.strip_prefix("## ") {
@@ -168,6 +190,25 @@ fn filings(kind: Kind, drift: &Drift, have: &Synced) -> Vec<Filing> {
     if let Some(label) = &drift.other_label {
         amend(github_payload("state", label));
     }
+    if let Some(milestone) = &drift.milestone {
+        amend(github_payload(
+            "milestone",
+            milestone.as_deref().unwrap_or(""),
+        ));
+    }
+    if let Some(parent) = &drift.parent {
+        let text = match parent {
+            Parent::Issue(n) => format!("#{n}"),
+            _ => String::new(),
+        };
+        amend(github_payload("parent", &text));
+    }
+    if drift.reopened_on_forge {
+        amend(github_payload(
+            "reopened",
+            "The issue was reopened on GitHub.",
+        ));
+    }
     if drift.closed_on_forge {
         out.push(Filing {
             verb: ProposalVerb::Retire,
@@ -209,6 +250,8 @@ struct Subject {
     record_id: String,
     epic_id: String,
     number: u64,
+    /// The issue of the Epic a Story belongs to.
+    parent: Option<u64>,
 }
 
 fn file_edit(
@@ -223,6 +266,7 @@ fn file_edit(
         record_id,
         epic_id,
         number,
+        ..
     } = subject;
     let (kind, number) = (*kind, *number);
     let actor = system_actor(conn)?.id;
@@ -323,6 +367,18 @@ fn put_back(
             pacer.paced(|| forge.close_issue(target, number, reason))?;
         }
     }
+    if drift.milestone.is_some() {
+        pacer.paced(|| forge.set_milestone(target, number, have.milestone.as_deref()))?;
+    }
+    if let Some(shown) = drift.parent {
+        match (subject.parent, shown) {
+            (Some(parent), _) => pacer.paced(|| forge.add_sub_issue(target, parent, number))?,
+            (None, Parent::Issue(parent)) => {
+                pacer.paced(|| forge.remove_sub_issue(target, parent, number))?
+            }
+            (None, _) => {}
+        }
+    }
     Ok(())
 }
 
@@ -390,7 +446,7 @@ pub(crate) fn poll_project(
     if !due(cursor.polled_at.as_deref(), pacing.poll_gap) {
         return Ok(false);
     }
-    let (etag, issues) =
+    let (etag, issues, more) =
         match forge.poll_issues(target, cursor.since.as_deref(), cursor.etag.as_deref())? {
             Poll::NotModified => {
                 store_cursor(
@@ -401,7 +457,7 @@ pub(crate) fn poll_project(
                 )?;
                 return Ok(false);
             }
-            Poll::Changed { etag, issues } => (etag, issues),
+            Poll::Changed { etag, issues, more } => (etag, issues, more),
         };
     let mut filed_any = false;
     let settings = crate::domain::issue_mirror::read_settings(conn, project_id)?;
@@ -419,7 +475,12 @@ pub(crate) fn poll_project(
         let Some(have) = synced(conn, &record_id)?.filter(|h| !h.content.is_empty()) else {
             continue;
         };
-        let found = drift(issue, &have, &record_id);
+        let parent = match kind {
+            Kind::Story => issue_number(conn, Kind::Epic, &epic_id)?,
+            Kind::Epic => None,
+        };
+        let checked = (kind == Kind::Epic || have.parent_linked).then_some(parent);
+        let found = drift(issue, &have, &record_id, checked);
         if found.is_empty() {
             continue;
         }
@@ -432,6 +493,7 @@ pub(crate) fn poll_project(
             record_id,
             epic_id,
             number,
+            parent,
         };
         let filed = file_edit(conn, project_id, &subject, &found, &have)?;
         filed_any |= filed > 0;
@@ -442,7 +504,6 @@ pub(crate) fn poll_project(
         .map(|i| i.updated_at.as_str())
         .max()
         .or(cursor.since.as_deref());
-    let more = issues.len() >= POLL_PAGE;
     store_cursor(conn, project_id, etag.as_deref().filter(|_| !more), since)?;
     Ok(filed_any)
 }

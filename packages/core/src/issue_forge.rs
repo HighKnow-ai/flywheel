@@ -50,6 +50,19 @@ pub struct IssueView {
     pub updated_at: String,
     /// The login of whoever opened the issue; empty when the forge names no one.
     pub author: String,
+    /// The title of the issue's milestone.
+    pub milestone: Option<String>,
+    pub parent: Parent,
+}
+
+/// The issue an issue is a sub-issue of, as one read showed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Parent {
+    /// The answer does not say. A forge that sends no parent field is never read as "no parent".
+    #[default]
+    Unknown,
+    NoParent,
+    Issue(u64),
 }
 
 /// The answer to a read of the issues changed since a cursor.
@@ -58,14 +71,20 @@ pub enum Poll {
     /// The answer to the `etag` sent: nothing changed, and the read cost the forge nothing.
     NotModified,
     Changed {
+        /// The ETag of the first page.
         etag: Option<String>,
-        /// Oldest change first, one page at most.
+        /// Oldest change first.
         issues: Vec<IssueView>,
+        /// The read stopped at [`MAX_POLL_PAGES`] with more to read: ask again since the newest issue.
+        more: bool,
     },
 }
 
-/// The issues one read returns at most.
+/// The issues one page holds at most.
 pub const POLL_PAGE: usize = 100;
+
+/// The pages one read follows at most, so a read ends in bounded time.
+pub const MAX_POLL_PAGES: usize = 5;
 
 pub trait IssueForge {
     /// The number of the newest issue whose body holds `marker`, if there is one.
@@ -84,13 +103,14 @@ pub trait IssueForge {
     fn reopen_issue(&self, target: &MirrorTarget, number: u64) -> Result<(), ForgeError>;
     fn comment(&self, target: &MirrorTarget, number: u64, body: &str) -> Result<(), ForgeError>;
     fn ensure_label(&self, target: &MirrorTarget, label: &str) -> Result<(), ForgeError>;
-    /// Create an issue with one label and return its number.
+    /// Create an issue with one label, in a milestone that exists, and return its number.
     fn create_issue(
         &self,
         target: &MirrorTarget,
         title: &str,
         body: &str,
         label: &str,
+        milestone: Option<&str>,
     ) -> Result<u64, ForgeError>;
     /// Set title and body, and swap `remove_label` for `add_label`.
     fn edit_issue(
@@ -108,11 +128,27 @@ pub trait IssueForge {
         number: u64,
         reason: CloseReason,
     ) -> Result<(), ForgeError>;
+    /// Make `child` a sub-issue of `parent`, taking it from any other parent.
     fn add_sub_issue(
         &self,
         target: &MirrorTarget,
         parent: u64,
         child: u64,
+    ) -> Result<(), ForgeError>;
+    fn remove_sub_issue(
+        &self,
+        target: &MirrorTarget,
+        parent: u64,
+        child: u64,
+    ) -> Result<(), ForgeError>;
+    /// Create the milestone `title` unless the forge has it.
+    fn ensure_milestone(&self, target: &MirrorTarget, title: &str) -> Result<(), ForgeError>;
+    /// Put an issue in the milestone `title`, or in none.
+    fn set_milestone(
+        &self,
+        target: &MirrorTarget,
+        number: u64,
+        title: Option<&str>,
     ) -> Result<(), ForgeError>;
 }
 
@@ -155,14 +191,17 @@ impl<'a> GhIssueForge<'a> {
     }
 }
 
-fn issue_views(json: &str) -> Result<Vec<IssueView>, ForgeError> {
+/// The issues of one page, and how many items the page held: pull requests count, so a full page of
+/// them still means another page.
+fn issue_views(json: &str) -> Result<(Vec<IssueView>, usize), ForgeError> {
     let bad = |e: serde_json::Error| {
         ForgeError::Failed(format!(
             "The GitHub CLI answered with issues Flywheel cannot read: {e}"
         ))
     };
     let items: Vec<serde_json::Value> = serde_json::from_str(json).map_err(bad)?;
-    Ok(items
+    let held = items.len();
+    let views = items
         .iter()
         .filter(|i| i.get("pull_request").is_none())
         .filter_map(|i| {
@@ -191,9 +230,23 @@ fn issue_views(json: &str) -> Result<Vec<IssueView>, ForgeError> {
                     .and_then(|l| l.as_str())
                     .unwrap_or("")
                     .to_string(),
+                milestone: i
+                    .get("milestone")
+                    .and_then(|m| m.get("title"))
+                    .and_then(|t| t.as_str())
+                    .map(str::to_string),
+                parent: match i.get("parent_issue_url") {
+                    None => Parent::Unknown,
+                    Some(url) => url
+                        .as_str()
+                        .and_then(|u| u.rsplit('/').next())
+                        .and_then(|n| n.parse().ok())
+                        .map_or(Parent::NoParent, Parent::Issue),
+                },
             })
         })
-        .collect())
+        .collect();
+    Ok((views, held))
 }
 
 impl IssueForge for GhIssueForge<'_> {
@@ -208,6 +261,7 @@ impl IssueForge for GhIssueForge<'_> {
         );
         let json = self.run(&target.workdir, &["api", &path], "list issues")?;
         Ok(issue_views(&json)?
+            .0
             .into_iter()
             .find(|i| i.body.contains(marker))
             .map(|i| i.number))
@@ -226,32 +280,51 @@ impl IssueForge for GhIssueForge<'_> {
         if let Some(since) = since {
             path.push_str(&format!("&since={since}"));
         }
-        let condition = etag.map(|e| format!("If-None-Match: {e}"));
-        let mut args = vec!["api", "-i"];
-        if let Some(condition) = &condition {
-            args.extend(["-H", condition]);
+        let mut first_etag = None;
+        let mut issues = Vec::new();
+        for page in 1..=MAX_POLL_PAGES {
+            let condition = etag
+                .filter(|_| page == 1)
+                .map(|e| format!("If-None-Match: {e}"));
+            let page_path = format!("{path}&page={page}");
+            let mut args = vec!["api", "-i"];
+            if let Some(condition) = &condition {
+                args.extend(["-H", condition]);
+            }
+            args.push(&page_path);
+            let out = self.cli.run_gh(&target.workdir, &args)?;
+            let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+            let (head, body) = stdout.split_once("\n\n").unwrap_or((&stdout, ""));
+            if head.lines().next().is_some_and(|l| l.contains(" 304")) {
+                return Ok(Poll::NotModified);
+            }
+            if !out.status.success() {
+                return Err(ForgeError::Failed(format!(
+                    "The GitHub CLI could not list issues: {}",
+                    last_line(&out.stderr)
+                )));
+            }
+            if page == 1 {
+                first_etag = head.lines().find_map(|l| {
+                    let (name, value) = l.split_once(':')?;
+                    name.eq_ignore_ascii_case("etag")
+                        .then(|| value.trim().to_string())
+                });
+            }
+            let (views, raw) = issue_views(body)?;
+            issues.extend(views);
+            if raw < POLL_PAGE {
+                return Ok(Poll::Changed {
+                    etag: first_etag,
+                    issues,
+                    more: false,
+                });
+            }
         }
-        args.push(&path);
-        let out = self.cli.run_gh(&target.workdir, &args)?;
-        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-        let (head, body) = stdout.split_once("\n\n").unwrap_or((&stdout, ""));
-        if head.lines().next().is_some_and(|l| l.contains(" 304")) {
-            return Ok(Poll::NotModified);
-        }
-        if !out.status.success() {
-            return Err(ForgeError::Failed(format!(
-                "The GitHub CLI could not list issues: {}",
-                last_line(&out.stderr)
-            )));
-        }
-        let etag = head.lines().find_map(|l| {
-            let (name, value) = l.split_once(':')?;
-            name.eq_ignore_ascii_case("etag")
-                .then(|| value.trim().to_string())
-        });
         Ok(Poll::Changed {
-            etag,
-            issues: issue_views(body)?,
+            etag: first_etag,
+            issues,
+            more: true,
         })
     }
 
@@ -300,23 +373,24 @@ impl IssueForge for GhIssueForge<'_> {
         title: &str,
         body: &str,
         label: &str,
+        milestone: Option<&str>,
     ) -> Result<u64, ForgeError> {
-        let out = self.run(
-            &target.workdir,
-            &[
-                "issue",
-                "create",
-                "--repo",
-                &target.repo,
-                "--title",
-                title,
-                "--body",
-                body,
-                "--label",
-                label,
-            ],
-            "create an issue",
-        )?;
+        let mut args = vec![
+            "issue",
+            "create",
+            "--repo",
+            &target.repo,
+            "--title",
+            title,
+            "--body",
+            body,
+            "--label",
+            label,
+        ];
+        if let Some(milestone) = milestone {
+            args.extend(["--milestone", milestone]);
+        }
+        let out = self.run(&target.workdir, &args, "create an issue")?;
         out.lines()
             .last()
             .and_then(|url| url.trim().rsplit('/').next())
@@ -399,10 +473,70 @@ impl IssueForge for GhIssueForge<'_> {
         let field = format!("sub_issue_id={id}");
         self.run(
             &target.workdir,
-            &["api", "-X", "POST", &parent_path, "-F", &field],
+            &[
+                "api",
+                "-X",
+                "POST",
+                &parent_path,
+                "-F",
+                &field,
+                "-F",
+                "replace_parent=true",
+            ],
             "link a sub-issue",
         )
         .map(|_| ())
+    }
+
+    fn remove_sub_issue(
+        &self,
+        target: &MirrorTarget,
+        parent: u64,
+        child: u64,
+    ) -> Result<(), ForgeError> {
+        let child_path = format!("repos/{}/issues/{child}", target.repo);
+        let id = self.run(
+            &target.workdir,
+            &["api", &child_path, "--jq", ".id"],
+            "read an issue",
+        )?;
+        let parent_path = format!("repos/{}/issues/{parent}/sub_issue", target.repo);
+        let field = format!("sub_issue_id={id}");
+        self.run(
+            &target.workdir,
+            &["api", "-X", "DELETE", &parent_path, "-F", &field],
+            "unlink a sub-issue",
+        )
+        .map(|_| ())
+    }
+
+    fn ensure_milestone(&self, target: &MirrorTarget, title: &str) -> Result<(), ForgeError> {
+        let path = format!("repos/{}/milestones", target.repo);
+        let field = format!("title={title}");
+        match self.run(
+            &target.workdir,
+            &["api", "-X", "POST", &path, "-f", &field],
+            "create a milestone",
+        ) {
+            Err(ForgeError::Failed(reason)) if reason.contains("already_exists") => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
+    fn set_milestone(
+        &self,
+        target: &MirrorTarget,
+        number: u64,
+        title: Option<&str>,
+    ) -> Result<(), ForgeError> {
+        let number = number.to_string();
+        let mut args = vec!["issue", "edit", &number, "--repo", &target.repo];
+        match title {
+            Some(title) => args.extend(["--milestone", title]),
+            None => args.push("--remove-milestone"),
+        }
+        self.run(&target.workdir, &args, "set a milestone")
+            .map(|_| ())
     }
 }
 
@@ -421,6 +555,7 @@ pub mod fake {
             title: String,
             body: String,
             label: String,
+            milestone: Option<String>,
         },
         Edit {
             number: u64,
@@ -436,6 +571,15 @@ pub mod fake {
         SubIssue {
             parent: u64,
             child: u64,
+        },
+        Unlink {
+            parent: u64,
+            child: u64,
+        },
+        Milestone(String),
+        SetMilestone {
+            number: u64,
+            title: Option<String>,
         },
         Reopen {
             number: u64,
@@ -457,6 +601,8 @@ pub mod fake {
         pub issues: RefCell<Vec<IssueView>>,
         /// The next create is made, but its answer is lost.
         pub lose_next_create_reply: RefCell<bool>,
+        /// The most issues one read returns before it says there is more. 0 means [`MAX_POLL_PAGES`] pages.
+        pub page_cap: RefCell<usize>,
         /// Every read of changed issues: the ETag sent, and whether it answered `NotModified`.
         pub polls: RefCell<Vec<(Option<String>, bool)>>,
         clock: RefCell<u64>,
@@ -510,6 +656,8 @@ pub mod fake {
                 labels: Vec::new(),
                 updated_at,
                 author: author.into(),
+                milestone: None,
+                parent: Parent::NoParent,
             });
             number
         }
@@ -574,10 +722,16 @@ pub mod fake {
                 .cloned()
                 .collect();
             issues.sort_by(|a, b| a.updated_at.cmp(&b.updated_at));
-            issues.truncate(POLL_PAGE);
+            let cap = match *self.page_cap.borrow() {
+                0 => MAX_POLL_PAGES * POLL_PAGE,
+                cap => cap,
+            };
+            let more = issues.len() > cap;
+            issues.truncate(cap);
             Ok(Poll::Changed {
                 etag: Some(current),
                 issues,
+                more,
             })
         }
 
@@ -604,6 +758,7 @@ pub mod fake {
             title: &str,
             body: &str,
             label: &str,
+            milestone: Option<&str>,
         ) -> Result<u64, ForgeError> {
             let number = {
                 let next = self.next_number.borrow();
@@ -614,6 +769,7 @@ pub mod fake {
                 title: title.into(),
                 body: body.into(),
                 label: label.into(),
+                milestone: milestone.map(str::to_string),
             })?;
             *self.next_number.borrow_mut() += 1;
             let updated_at = self.touch();
@@ -625,6 +781,8 @@ pub mod fake {
                 labels: vec![label.into()],
                 updated_at,
                 author: "flywheel-bot".into(),
+                milestone: milestone.map(str::to_string),
+                parent: Parent::NoParent,
             });
             if self.lose_next_create_reply.replace(false) {
                 return Err(ForgeError::Failed("the connection dropped".into()));
@@ -676,7 +834,38 @@ pub mod fake {
             parent: u64,
             child: u64,
         ) -> Result<(), ForgeError> {
-            self.record(Write::SubIssue { parent, child })
+            self.record(Write::SubIssue { parent, child })?;
+            self.changed(child, |i| i.parent = Parent::Issue(parent));
+            Ok(())
+        }
+
+        fn remove_sub_issue(
+            &self,
+            _: &MirrorTarget,
+            parent: u64,
+            child: u64,
+        ) -> Result<(), ForgeError> {
+            self.record(Write::Unlink { parent, child })?;
+            self.changed(child, |i| i.parent = Parent::NoParent);
+            Ok(())
+        }
+
+        fn ensure_milestone(&self, _: &MirrorTarget, title: &str) -> Result<(), ForgeError> {
+            self.record(Write::Milestone(title.into()))
+        }
+
+        fn set_milestone(
+            &self,
+            _: &MirrorTarget,
+            number: u64,
+            title: Option<&str>,
+        ) -> Result<(), ForgeError> {
+            self.record(Write::SetMilestone {
+                number,
+                title: title.map(str::to_string),
+            })?;
+            self.changed(number, |i| i.milestone = title.map(str::to_string));
+            Ok(())
         }
     }
 }

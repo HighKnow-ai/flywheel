@@ -329,10 +329,22 @@ pub fn update_story(
     title: &str,
     description: Option<&str>,
 ) -> anyhow::Result<()> {
+    let tx = conn.transaction()?;
+    update_story_in_tx(&tx, actor_id, story_id, title, description)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn update_story_in_tx(
+    tx: &Transaction,
+    actor_id: &str,
+    story_id: &str,
+    title: &str,
+    description: Option<&str>,
+) -> anyhow::Result<()> {
     let title = title.trim();
     anyhow::ensure!(!title.is_empty(), "a Story needs a title");
     let now = now();
-    let tx = conn.transaction()?;
     let (project_id, epic_id): (String, String) = tx
         .query_row(
             "SELECT project_id, epic_id FROM stories WHERE id = ?1",
@@ -345,7 +357,7 @@ pub fn update_story(
         params![title, description, now, story_id],
     )?;
     record_event(
-        &tx,
+        tx,
         &project_id,
         "story",
         story_id,
@@ -358,7 +370,6 @@ pub fn update_story(
         &serde_json::json!({ "title": title, "label": "Edited the Story" }),
         &now,
     )?;
-    tx.commit()?;
     Ok(())
 }
 

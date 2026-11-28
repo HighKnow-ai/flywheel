@@ -53,6 +53,7 @@ fn migration_source_list() -> Vec<&'static str> {
         include_str!("migrations/0023_grants.sql"),
         include_str!("migrations/0024_run_ledger.sql"),
         include_str!("migrations/0025_session_policy.sql"),
+        include_str!("migrations/0026_mirror_milestones.sql"),
     ]
 }
 
