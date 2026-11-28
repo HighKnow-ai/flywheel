@@ -17,6 +17,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE = path.join(__dirname, "fake-claude.mjs");
 const CHECK = path.join(__dirname, "..", "scripts", "check-no-stubborn-left.mjs");
 
+// A forever child ends when its owner (the pid in argv[1]) is gone, so a killed test run leaves none behind.
+const WATCH_OWNER = "const owner = Number(process.argv[1]); setInterval(() => { try { process.kill(owner, 0); } catch { process.exit(0); } }, 50);";
+
 const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-stubborn-test-"));
 
 async function waitUntilGone(pid, timeoutMs = 5000) {
@@ -27,7 +30,7 @@ async function waitUntilGone(pid, timeoutMs = 5000) {
 
 test("the check fails on a recorded process that is still alive, ends it, and then passes", async () => {
   const dir = scratch();
-  const child = spawn(process.execPath, ["-e", "process.on('SIGINT', () => {}); setInterval(() => {}, 1000);"], {
+  const child = spawn(process.execPath, ["-e", `process.on('SIGINT', () => {}); ${WATCH_OWNER}`, String(process.pid)], {
     stdio: "ignore",
   });
   try {
@@ -132,9 +135,9 @@ test("fake-claude run by a wrapper (FLYWHEEL_RUN_ID set) records the wrapper too
   // A stand-in for the watchdog wrapper: it leads its own group and runs the fixture as its child.
   const wrapper = spawn(
     process.execPath,
-    ["-e", `require("node:child_process").spawn(process.execPath, [${JSON.stringify(FAKE_CLAUDE)}], { stdio: "inherit" }); setInterval(() => {}, 1000);`],
+    ["-e", `require("node:child_process").spawn(process.execPath, [${JSON.stringify(FAKE_CLAUDE)}], { stdio: "inherit" }); ${WATCH_OWNER}`, String(process.pid)],
     {
-      env: { ...process.env, FLYWHEEL_FAKE_STUBBORN: "1", FLYWHEEL_STUBBORN_PIDFILE: file, FLYWHEEL_RUN_ID: "run-1" },
+      env: { ...process.env, FLYWHEEL_FAKE_OWNER_PID: String(process.pid), FLYWHEEL_FAKE_STUBBORN: "1", FLYWHEEL_STUBBORN_PIDFILE: file, FLYWHEEL_RUN_ID: "run-1" },
       detached: true,
       stdio: ["ignore", "pipe", "ignore"],
     },
@@ -159,5 +162,35 @@ test("fake-claude run by a wrapper (FLYWHEEL_RUN_ID set) records the wrapper too
       // Already gone.
     }
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a stubborn child ends within 3 s of the runner that started it being killed", async () => {
+  const code = `
+    const child = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(`process.on('SIGINT', () => {}); ${WATCH_OWNER}`)}, String(process.pid)], { stdio: "ignore" });
+    console.log(child.pid);
+    setInterval(() => {}, 1000);`;
+  const runner = spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "ignore"] });
+  let childPid;
+  try {
+    childPid = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no child pid in time")), 15_000);
+      createInterface({ input: runner.stdout }).once("line", (line) => {
+        clearTimeout(timer);
+        resolve(Number(line));
+      });
+    });
+    assert.ok(isAlive(childPid), "the child runs while its runner lives");
+    runner.kill("SIGKILL");
+    assert.ok(await waitUntilGone(childPid, 3000), "the child must end once its runner is gone");
+  } finally {
+    runner.kill("SIGKILL");
+    if (childPid) {
+      try {
+        process.kill(childPid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
   }
 });

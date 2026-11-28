@@ -144,6 +144,18 @@ if (process.env.FLYWHEEL_STUBBORN_PIDFILE) {
   process.on("exit", () => recordStubbornPid(-process.pid));
 }
 
+// A test that set this ends the fixture when that process is gone, so a killed test run leaves none behind.
+if (process.env.FLYWHEEL_FAKE_OWNER_PID) {
+  const owner = Number(process.env.FLYWHEEL_FAKE_OWNER_PID);
+  setInterval(() => {
+    try {
+      process.kill(owner, 0);
+    } catch {
+      process.exit(0);
+    }
+  }, 50).unref();
+}
+
 // G-02-4: three DISTINCT input-side values (2, 30, 400) so their sum (432) equals no single one
 // of them — a test asserting the summed total cannot pass by accident against any one field.
 // Field names mirror the real CLI's own usage block, measured live during this plan's planning.

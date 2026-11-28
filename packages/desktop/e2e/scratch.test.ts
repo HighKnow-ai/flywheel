@@ -21,6 +21,10 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+/** A forever child's body: it ends when its owner, the pid in its last argument, is gone, so a killed run leaves none. */
+const WATCH_OWNER =
+  "const owner = Number(process.argv[process.argv.length - 1]); setInterval(() => { try { process.kill(owner, 0); } catch { process.exit(0); } }, 50);";
+
 function tryKill(pid: number, signal: NodeJS.Signals = "SIGKILL") {
   try {
     process.kill(pid, signal);
@@ -129,12 +133,15 @@ describe("reapProcesses", () => {
     // folder in its command line, prints their pids, and exits at once, as a core that ends leaves them.
     const CORE = `
       const { spawn } = require("child_process");
-      const idle = "setInterval(() => {}, 1000)";
-      const sidecar = spawn(process.execPath, ["-e", idle], { stdio: "ignore" });
-      const agent = spawn(process.execPath, ["-e", idle, process.argv[1]], { stdio: "ignore", detached: true });
+      const idle = ${JSON.stringify(WATCH_OWNER)};
+      const owner = process.argv[2];
+      const sidecar = spawn(process.execPath, ["-e", idle, owner], { stdio: "ignore" });
+      const agent = spawn(process.execPath, ["-e", idle, process.argv[1], owner], { stdio: "ignore", detached: true });
       console.log(JSON.stringify({ core: process.pid, sidecar: sidecar.pid, agent: agent.pid }));
       setTimeout(() => process.exit(0), 100);`;
-    const { child, pids } = run<{ core: number; sidecar: number; agent: number }>(CORE, [dir], { detached: true });
+    const { child, pids } = run<{ core: number; sidecar: number; agent: number }>(CORE, [dir, String(process.pid)], {
+      detached: true,
+    });
     const { core, sidecar, agent } = await pids;
     await new Promise<void>((resolve) => {
       if (child.exitCode !== null) resolve();
@@ -152,13 +159,37 @@ describe("reapProcesses", () => {
 
   it("leaves a process of no core alone", async () => {
     const dir = scratchDir();
-    const { pids } = run<{ other: number }>(
-      `console.log(JSON.stringify({ other: process.pid })); setInterval(() => {}, 1000)`,
-      [],
-    );
+    const { pids } = run<{ other: number }>(`console.log(JSON.stringify({ other: process.pid })); ${WATCH_OWNER}`, [
+      String(process.pid),
+    ]);
     const { other } = await pids;
     expect(await reapProcesses({ group: undefined, marker: path.basename(dir), waitMs: 500 })).toEqual([]);
     expect(aliveAfter(other)).toBe(true);
+  }, 30_000);
+});
+
+describe("a forever child of a test", () => {
+  it("ends within 3 s of the runner that started it being killed", async () => {
+    const RUNNER = `
+      const child = require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(WATCH_OWNER)}, String(process.pid)], { stdio: "ignore" });
+      console.log(JSON.stringify({ child: child.pid }));
+      setInterval(() => {}, 1000);`;
+    const { child: runner, pids } = run<{ child: number }>(RUNNER, []);
+    const { child } = await pids;
+    started.push({ pid: child } as ChildProcess);
+    const signalable = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(signalable(child)).toBe(true);
+    runner.kill("SIGKILL");
+    const deadline = Date.now() + 3000;
+    while (signalable(child) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    expect(signalable(child)).toBe(false);
   }, 30_000);
 });
 
