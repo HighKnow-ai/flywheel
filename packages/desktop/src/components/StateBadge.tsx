@@ -42,6 +42,11 @@ export const STATE_VOCABULARY = {
   // Attention, worked out from the session and shown in place of the state word.
   waiting_on_you: { tone: "attention", icon: "Hand", label: "Waiting on you" },
   stopped: { tone: "destructive", icon: "CirclePause", label: "Stopped" },
+  // Autopilot's own Needs-you states. Escalated is a failure, so it is red like Stopped; Parked holds no live
+  // session and Yours is the Developer's own, so both are neutral, and Autopilot never uses yellow.
+  escalated: { tone: "destructive", icon: "OctagonAlert", label: "Escalated" },
+  parked: { tone: "neutral", icon: "CircleParking", label: "Parked" },
+  yours: { tone: "neutral", icon: "UserRound", label: "Yours" },
   // An Epic's open Round with no live shaping session (issue #124): it waits on a decision about future
   // work, not on an answer a live agent is held on, so it is neutral, never yellow.
   round_waiting: { tone: "neutral", icon: "CircleDashed", label: "Shaping Round waiting" },

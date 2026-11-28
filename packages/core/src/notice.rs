@@ -41,6 +41,14 @@ impl Notices {
         self.0.push(notice);
     }
 
+    pub fn extend(&mut self, other: Notices) {
+        self.0.extend(other.0);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn iter(&self) -> std::slice::Iter<'_, Notice> {
         self.0.iter()
     }

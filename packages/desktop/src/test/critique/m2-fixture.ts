@@ -40,6 +40,7 @@ import type {
 } from "../../adapters/tauri";
 import type { Project } from "../../board/useBoardQuery";
 import { at, present } from "../present";
+import { kindFields } from "../needsYouKinds";
 
 const NOW = Date.now();
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
@@ -1808,18 +1809,6 @@ export function setJudgedOnInFixture(on: boolean): void {
   judgedOn = on;
 }
 
-const NEEDS_YOU_RANK: Record<NeedsYouItemDto["kind"], number> = {
-  gated_action: 1,
-  permission_request: 1,
-  question: 1,
-  stopped: 2,
-  review: 3,
-  judged_on: 3,
-  confirm_exit_test: 4,
-  proposals: 5,
-  shaping_round: 6,
-};
-
 function needsYouItem(
   kind: NeedsYouItemDto["kind"],
   id: string,
@@ -1829,7 +1818,7 @@ function needsYouItem(
 ): NeedsYouItemDto {
   return {
     kind,
-    rank: NEEDS_YOU_RANK[kind],
+    ...kindFields(kind),
     id,
     since,
     record,

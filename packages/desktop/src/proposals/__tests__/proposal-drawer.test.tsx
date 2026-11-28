@@ -16,6 +16,7 @@ import { ProposalDrawer, ProposalsMarker } from "../ProposalDrawer";
 import { useTriageDrawer } from "../triageStore";
 import { resetUiState } from "../../state/uiStore";
 import type { NeedsYouItemDto, TriageProposalDto } from "../../adapters/tauri";
+import { kindFields } from "../../test/needsYouKinds";
 import { PROPOSAL_KIND_WORDS, middleTruncate, proposalKindWords, worktreeRelative } from "../proposalWords";
 
 const notifySuccess = vi.fn();
@@ -129,7 +130,7 @@ function needsYouOf(): NeedsYouItemDto[] {
   return [
     {
       kind: "proposals",
-      rank: 5,
+      ...kindFields("proposals"),
       id: "p1",
       since: "2026-10-23T08:00:00Z",
       record: { kind: "project", id: "p1", key: null, title: "", state: null },
@@ -490,5 +491,50 @@ describe("Proposal kinds, decisions and states (issue #203)", () => {
     const drawer = await screen.findByRole("dialog", { name: /Triage Proposals/ });
     await within(drawer).findByText("Nothing to triage");
     expect(drawer.querySelector('[data-slot="triage-empty"]')).not.toBeNull();
+  });
+});
+
+describe("Learning-edge Proposals in the triage drawer", () => {
+  function learningEdgeCard(id: string): TriageProposalDto {
+    const base = card(
+      id,
+      "create",
+      "story",
+      "A",
+      { source: "learning_edge", title: "Run the lint Check first" },
+      ["", ""],
+      {
+        storyId: "",
+        storyKey: "",
+        storyTitle: "",
+      },
+    );
+    return { ...base, proposal: { ...base.proposal, sessionId: null } };
+  }
+
+  it("get a group of their own, ahead of the Epics, and are not counted under their Epic", async () => {
+    pending = [...seed(), learningEdgeCard("p-learn-1"), learningEdgeCard("p-learn-2")];
+    renderBoardBits();
+    fireEvent.click(await screen.findByRole("button", { name: "Triage 6 Proposals" }));
+    const drawer = await screen.findByRole("dialog", { name: /Triage Proposals/ });
+    await within(drawer).findByText("Empty-line recovery");
+    const headings = (await within(drawer).findAllByRole("heading", { level: 3 })).map((h) => h.textContent);
+    expect(headings).toEqual(["Learning edge2", "FLY-AEpic A2", "FLY-BEpic B1", "Roadmap · after this Milestone1"]);
+    const group = drawer.querySelector<HTMLElement>('[data-group="learning-edge"]')!;
+    const ids = [...group.querySelectorAll<HTMLElement>("[data-proposal-card]")].map((c) => c.dataset.proposalCard);
+    expect(ids).toEqual(["p-learn-1", "p-learn-2"]);
+    expect(within(group).getAllByText("Drawn from the Run ledger by the retro pass")).toHaveLength(2);
+    expect(within(group).queryByText(/^Filed by/)).toBeNull();
+  });
+
+  it("say who proposed them in the toast of a decision", async () => {
+    pending = [learningEdgeCard("p-learn-1")];
+    renderBoardBits();
+    fireEvent.click(await screen.findByRole("button", { name: /^Triage 1 Proposal/ }));
+    const drawer = await screen.findByRole("dialog", { name: /Triage Proposals/ });
+    await within(drawer).findByText("Run the lint Check first");
+    fireEvent.click(within(cardOf("p-learn-1")).getByRole("button", { name: /^Accept/ }));
+    await waitFor(() => expect(notifySuccess).toHaveBeenCalled());
+    expect(notifySuccess.mock.calls[0]![1]).toMatchObject({ description: "Proposed by the learning edge" });
   });
 });

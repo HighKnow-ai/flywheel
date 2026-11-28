@@ -37,6 +37,10 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("actors", TableClass::Infrastructure),
     // Links from a Milestone, Epic or Story to an ADR kept in the managed repo.
     ("adr_links", TableClass::Canonical),
+    // The Stories of a Batch, in the order they joined (ADR 51).
+    ("batch_stories", TableClass::Runtime),
+    // A Batch of Stories forming or landing as one Landing (ADR 51).
+    ("batches", TableClass::Runtime),
     // The executable test attached to a criterion; only the developer edits it.
     ("checks", TableClass::Canonical),
     // The Epic: a capability inside one Milestone, with its spec and exit test.
@@ -49,7 +53,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("grants", TableClass::Canonical),
     // What a Landing Story waits for: its request, the forge's last answer and a note (ADR 0042).
     ("landings", TableClass::Runtime),
-    // The Stories a Landing carries, in order (ADR draft 3).
+    // The Stories a Landing carries, in order (ADR 51).
     ("landing_stories", TableClass::Runtime),
     // The Milestone: an outcome with an exit test; the Roadmap is their rank order.
     ("milestones", TableClass::Canonical),
@@ -92,13 +96,19 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("mirror_poll", TableClass::Runtime),
     // What the forge holds for each mirrored record, as the last write left it; written by the core.
     ("mirror_synced", TableClass::Runtime),
+    // What the forge last said of each issue the mirror read (open or closed); a Story's issue blockers read it.
+    ("mirror_issue_states", TableClass::Runtime),
     // Application settings.
     ("settings", TableClass::Infrastructure),
     // The steps of shaping an Epic or a Milestone; opened by the core when shaping starts, closed
     // only by the developer. No agent writes one.
     ("stages", TableClass::Canonical),
+    // What a Story waits on before a Start: another Story, an Epic or a mirrored issue; only the Developer's Shape acts write it.
+    ("story_blockers", TableClass::Canonical),
     // The Story: the unit of agent work, inside one Epic.
     ("stories", TableClass::Canonical),
+    // A Story's Risk lane and where it came from: Shaping's guess, then the landing check's reading of the real diff.
+    ("story_lanes", TableClass::Runtime),
     // A Story's checklist, written and kept current by its agent through the board tool.
     ("tasks", TableClass::Runtime),
     // The worktree a Story owns.

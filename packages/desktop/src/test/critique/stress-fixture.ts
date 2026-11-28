@@ -38,6 +38,7 @@ import type {
 import type { Project } from "../../board/useBoardQuery";
 import { at, present } from "../present";
 import { answer as m2, SEED } from "./m2-fixture";
+import { kindFields } from "../needsYouKinds";
 import {
   SYNTHETIC_ENDED_AT,
   SYNTHETIC_STARTED_AT,
@@ -743,14 +744,13 @@ const BIG_PROGRESS: MilestoneProgressDto = {
 
 const needsYouItem = (
   kind: NeedsYouItemDto["kind"],
-  rank: number,
   id: string,
   since: string,
   record: NeedsYouItemDto["record"],
   extra: Partial<NeedsYouItemDto> = {},
 ): NeedsYouItemDto => ({
   kind,
-  rank,
+  ...kindFields(kind),
   id,
   since,
   record,
@@ -779,7 +779,6 @@ function bigNeedsYou(): NeedsYouItemDto[] {
   const items: NeedsYouItemDto[] = BIG_QUEUE.map((q) =>
     needsYouItem(
       q.toolName === "AskUserQuestion" ? "question" : q.destructiveCategory ? "gated_action" : "permission_request",
-      1,
       q.requestId,
       q.createdAt,
       storyRecord(at(WAITING, BIG_QUEUE.indexOf(q))),
@@ -795,8 +794,20 @@ function bigNeedsYou(): NeedsYouItemDto[] {
       },
     ),
   );
+  const [escalated, parked, yours] = [at(bigStories, 3), at(bigStories, 4), at(bigStories, 5)];
   items.push(
-    needsYouItem("stopped", 2, STOPPED.id, ago(5400), storyRecord(STOPPED), {
+    needsYouItem("escalated", escalated.id, ago(3000), storyRecord(escalated), {
+      escalation: { corrections: 3, lastCorrection: "The export still drops the header row on a second sheet" },
+    }),
+    needsYouItem("parked", parked.id, ago(4000), storyRecord(parked), {
+      parked: { reason: "Bash: terraform apply -target=module.queue (a one-way decision no rule answers)" },
+    }),
+    needsYouItem("yours", yours.id, ago(6000), storyRecord(yours), {
+      yours: { epicKey: at(bigEpics, 2).key, epicTitle: at(bigEpics, 2).title },
+    }),
+  );
+  items.push(
+    needsYouItem("stopped", STOPPED.id, ago(5400), storyRecord(STOPPED), {
       sessionId: "ses-bs",
       endingReason: "usage_limit",
       doingTaskTitle: "Read the code this Story touches",
@@ -805,7 +816,7 @@ function bigNeedsYou(): NeedsYouItemDto[] {
   const reviews = bigStories.filter((s) => s.state === "in_review");
   reviews.forEach((s, i) =>
     items.push(
-      needsYouItem("review", 3, s.id, ago(7200 - i * 60), storyRecord(s), {
+      needsYouItem("review", s.id, ago(7200 - i * 60), storyRecord(s), {
         conflicts: i === 1 ? ["packages/export/src/xlsx/patch-sheet.ts", "pnpm-lock.yaml"] : [],
       }),
     ),
@@ -813,7 +824,6 @@ function bigNeedsYou(): NeedsYouItemDto[] {
   items.push(
     needsYouItem(
       "confirm_exit_test",
-      4,
       "eb-1",
       ago(20000),
       { kind: "epic", id: "eb-1", key: at(bigEpics, 1).key, title: at(bigEpics, 1).title, state: null },
@@ -827,7 +837,6 @@ function bigNeedsYou(): NeedsYouItemDto[] {
   items.push(
     needsYouItem(
       "proposals",
-      5,
       BIG,
       ago(9000),
       { kind: "project", id: BIG, key: null, title: "", state: null },

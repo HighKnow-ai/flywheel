@@ -180,6 +180,10 @@ pub fn append_correction(
     )
 }
 
+/// The number of corrections after which a Story escalates (spec §13): a third correction raises an
+/// Escalation, a Needs you item.
+pub const ESCALATION_CORRECTIONS: i64 = 3;
+
 /// How many Correction rows `story_id` has.
 pub fn correction_count(conn: &Connection, story_id: &str) -> anyhow::Result<i64> {
     conn.query_row(

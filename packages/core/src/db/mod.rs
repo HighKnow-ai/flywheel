@@ -54,6 +54,12 @@ fn migration_source_list() -> Vec<&'static str> {
         include_str!("migrations/0024_run_ledger.sql"),
         include_str!("migrations/0025_session_policy.sql"),
         include_str!("migrations/0026_mirror_milestones.sql"),
+        include_str!("migrations/0027_story_blockers.sql"),
+        include_str!("migrations/0028_epic_proposal.sql"),
+        include_str!("migrations/0029_batches.sql"),
+        include_str!("migrations/0030_autopilot_pause.sql"),
+        include_str!("migrations/0031_red_batch.sql"),
+        include_str!("migrations/0032_story_lanes.sql"),
     ]
 }
 

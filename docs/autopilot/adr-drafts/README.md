@@ -7,7 +7,5 @@ A draft is not an ADR yet, so it stays out of `docs/adr/`. The Story that builds
 | Draft | Decides |
 |---|---|
 | [2](2-a-story-launches-from-the-core-attended-or-unattended.md) | A Story launches from the core through one interface, attended or unattended |
-| [3](3-a-landing-carries-one-or-more-stories.md) | A Landing carries one or more Stories, so a Batch is the general case |
-| [4](4-autopilot-is-a-pure-plan-applied-on-the-cold-tick.md) | Autopilot is a pure plan, applied on the cold tick |
 
-Order of building: 2 and 3 (with one Story per Landing) first, because they change no behaviour. Drafts 7, 1, 5 and 6 are built: they are ADR 45, ADR 46, ADR 47 and ADR 48. Then 4.
+Order of building: 2 first, because it changes no behaviour. Drafts 7, 1, 5, 6, 4 and 3 are built: they are ADR 45, ADR 46, ADR 47, ADR 48, ADR 50 and ADR 51.

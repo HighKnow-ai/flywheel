@@ -99,6 +99,7 @@ import {
 import { notify } from "@/lib/notify";
 import { RenameProjectDialog } from "./RenameProjectDialog";
 import { LandingSettingsDialog } from "./LandingSettingsDialog";
+import { MirrorSettingsDialog } from "./MirrorSettingsDialog";
 import { useRegisterProjectFlow, useRegistrationErrorToast } from "./RegisterProjectFlow";
 import { agentCount, lampsFromFleet } from "../shell/AndonStrip";
 import { useUiStore } from "../state/uiStore";
@@ -449,6 +450,7 @@ export function ProjectRail({ projects, currentProjectId, onSelect }: ProjectRai
   // The project being renamed, if any (issue #1762).
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [landingFor, setLandingFor] = useState<Project | null>(null);
+  const [mirrorFor, setMirrorFor] = useState<Project | null>(null);
   const queryClient = useQueryClient();
   const { state: sidebarState } = useSidebar();
   const collapsed = sidebarState === "collapsed";
@@ -723,6 +725,10 @@ export function ProjectRail({ projects, currentProjectId, onSelect }: ProjectRai
                           <GitPullRequestArrow aria-hidden="true" />
                           Landing…
                         </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setMirrorFor(project)}>
+                          <GitPullRequestArrow aria-hidden="true" />
+                          Issue mirror…
+                        </DropdownMenuItem>
                         <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(project)}>
                           <FolderMinus aria-hidden="true" />
                           Remove from Flywheel…
@@ -774,6 +780,7 @@ export function ProjectRail({ projects, currentProjectId, onSelect }: ProjectRai
       </Sidebar>
       <RenameProjectDialog project={renaming} onClose={() => setRenaming(null)} />
       <LandingSettingsDialog project={landingFor} onClose={() => setLandingFor(null)} />
+      <MirrorSettingsDialog project={mirrorFor} onClose={() => setMirrorFor(null)} />
       <ConfirmDestructive
         open={removing !== null}
         onOpenChange={(open) => {

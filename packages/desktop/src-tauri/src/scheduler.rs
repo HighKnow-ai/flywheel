@@ -90,6 +90,52 @@ fn run_cold_tick(app: &AppHandle) {
     emit_git_facts_changed(app, changed);
 }
 
+/// Autopilot's tick (ADR 50), on the cold tier's cadence: plan, then apply. It holds the board
+/// mutex for database work only; a launch runs on a side connection under the Story's work lock.
+fn run_autopilot_tick(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let host = AutopilotHost { state: &state };
+    let notices = flywheel_core::autopilot::apply::tick(
+        &state.db,
+        &host,
+        &flywheel_core::autopilot::rules::Limits::default(),
+        jiff::Timestamp::now(),
+    );
+    crate::commands::emit_notices(app, notices);
+}
+
+/// The desktop's half of a launch: the sidecar port, and the Story's work lock.
+struct AutopilotHost<'a> {
+    state: &'a AppState,
+}
+
+impl flywheel_core::autopilot::apply::Host for AutopilotHost<'_> {
+    fn launch_port(&self) -> impl flywheel_core::launch::LaunchPort {
+        let state = self.state;
+        crate::commands::session::SidecarPort {
+            find_claude: Some(flywheel_core::login_path::claude_bin),
+            merge_shim: Some(crate::sidecar::merge_shim_env_for_run),
+            send: Some(move |repo_path: &str, request: &serde_json::Value| {
+                crate::commands::session::send_gated_spawn(state, repo_path, request)
+            }),
+        }
+    }
+
+    fn with_story_lock<T>(&self, story_id: &str, work: impl FnOnce() -> T) -> T {
+        crate::commands::with_story_work(story_id, work)
+    }
+
+    fn landing_port(&self) -> Option<Box<dyn flywheel_core::autopilot::batch::LandingPort + '_>> {
+        Some(Box::new(
+            flywheel_core::autopilot::landing_port::GitForgePort::new(
+                flywheel_core::forge::ForgeCli::from_env(),
+            ),
+        ))
+    }
+}
+
 /// D-116's fetch job: `git fetch origin` for every active project, on its own slower cadence. Never
 /// emits the board-invalidation event itself — the next hot/cold tick reads and digests the moved
 /// `origin/<target>` on its own.
@@ -118,10 +164,30 @@ fn spawn_every<F>(name: &'static str, period: Duration, tick: F) -> JoinHandle<(
 where
     F: Fn() + Send + Sync + 'static,
 {
-    let tick = Arc::new(tick);
     // Read here, not inside the task: "one period after the call" must not depend on when the
     // runtime first polls the task.
-    let first_run = Instant::now() + period;
+    spawn_loop(name, period, Instant::now() + period, tick)
+}
+
+/// [`spawn_every`], with one pass at the start and then one every `period`. Autopilot's tick uses
+/// it: work that became startable while the app was closed need not wait a minute.
+fn spawn_every_from_start<F>(name: &'static str, period: Duration, tick: F) -> JoinHandle<()>
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    spawn_loop(name, period, Instant::now(), tick)
+}
+
+fn spawn_loop<F>(
+    name: &'static str,
+    period: Duration,
+    first_run: Instant,
+    tick: F,
+) -> JoinHandle<()>
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    let tick = Arc::new(tick);
     tokio::spawn(async move {
         let mut interval = interval_at(first_run, period);
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -135,7 +201,7 @@ where
     })
 }
 
-/// Start the three D-113/D-114/D-116 jobs against `app`'s already-managed `AppState` — called once,
+/// Start the three D-113/D-114/D-116 jobs, and Autopilot's tick, against `app`'s already-managed `AppState` — called once,
 /// after `app.manage(AppState { .. })`, from inside the Tokio runtime (`startup::boot` spawns it).
 /// Nothing here can fail: a job is a task, not a registration with a store.
 pub fn start_git_truth_scheduler(app: AppHandle) {
@@ -148,6 +214,13 @@ pub fn start_git_truth_scheduler(app: AppHandle) {
     spawn_every("cold", Duration::from_secs(COLD_TICK_SECS), move || {
         run_cold_tick(&cold_app)
     });
+
+    let autopilot_app = app.clone();
+    spawn_every_from_start(
+        "autopilot",
+        Duration::from_secs(COLD_TICK_SECS),
+        move || run_autopilot_tick(&autopilot_app),
+    );
 
     let fetch_app = app;
     spawn_every(
@@ -204,6 +277,19 @@ mod tests {
         advance(Duration::from_millis(1)).await;
         settle().await;
         assert_eq!(runs.load(Ordering::SeqCst), 1);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_pass_job_runs_once_at_the_start_and_then_every_period() {
+        let (runs, tick) = counter();
+        let task = spawn_every_from_start("test", PERIOD, tick);
+        settle().await;
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "one pass at the start");
+
+        advance(PERIOD).await;
+        settle().await;
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
         task.abort();
     }
 

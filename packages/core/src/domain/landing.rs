@@ -490,7 +490,8 @@ pub fn landing_plans(conn: &Connection, only: Option<&str>) -> anyhow::Result<Ve
     let mut stmt = conn.prepare(
         "SELECT s.id, s.project_id, p.repo_path, l.branch, l.forge
          FROM stories s JOIN landing_stories ls ON ls.story_id = s.id JOIN landings l ON l.id = ls.landing_id JOIN projects p ON p.id = s.project_id
-         WHERE s.state = 'landing' AND (?1 IS NULL OR s.id = ?1) AND l.forge IS NOT NULL",
+         WHERE s.state = 'landing' AND (?1 IS NULL OR s.id = ?1) AND l.forge IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM batches b WHERE b.landing_id = l.id)",
     )?;
     let rows = stmt
         .query_map(params![only], |r| {

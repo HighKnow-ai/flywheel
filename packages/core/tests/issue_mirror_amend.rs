@@ -90,6 +90,15 @@ fn a_reopen_on_github_of_a_closed_record_is_closed_again_and_filed_in_triage() {
         .iter()
         .any(|w| matches!(w, Write::Close { number: 101, .. })));
     let id = pending(&f, "reopened");
+    let filed = proposals_for_triage(&f.conn, &f.project_id)
+        .unwrap()
+        .into_iter()
+        .find(|t| t.proposal.id == id)
+        .unwrap();
+    assert_eq!(
+        filed.proposal.payload["issue"], 101,
+        "the Proposal names the issue it came from"
+    );
     run_mirror(&f.conn, &forge, fast());
     assert_eq!(
         proposals_for_triage(&f.conn, &f.project_id)

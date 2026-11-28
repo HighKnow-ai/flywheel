@@ -845,7 +845,7 @@ struct AllowedCaller {
 /// The declaring domain modules and the Tauri command modules that put the act under the human's
 /// own control (each resolves the actor server-side with `local_human_actor_id`). Nothing under
 /// `packages/sidecar/src` — the process that drives an agent session — is, or may ever be, listed.
-const ALLOWED_CALLERS: [AllowedCaller; 18] = [
+const ALLOWED_CALLERS: [AllowedCaller; 19] = [
     AllowedCaller {
         suffix: "packages/core/src/domain/request_changes.rs",
         reason: "declares request_changes",
@@ -936,6 +936,12 @@ const ALLOWED_CALLERS: [AllowedCaller; 18] = [
         reason: "calls only from a #[cfg(test)] fixture",
         test_only: true,
     },
+    AllowedCaller {
+        suffix: "packages/core/src/autopilot/batch.rs",
+        reason:
+            "Autopilot's Merge and Accept criterion, which Authority grants only under a live grant",
+        test_only: false,
+    },
 ];
 
 fn is_ident_char(c: char) -> bool {
@@ -998,6 +1004,48 @@ fn no_agent_reachable_module_calls_an_authority_writer() {
         "an authority writer is called from a module that is not on the allow-list — FNC-03 keeps \
          sign-off reachable only from the human's own control. Offending lines:\n  {}",
         offenders.join("\n  ")
+    );
+}
+
+/// `autopilot/batch.rs` is on the allow-list because it acts as Autopilot, so what can reach it
+/// matters: only the scheduler's cold tick, which no command or sidecar request can start.
+const AUTOPILOT_ENTRY: &str = "packages/desktop/src-tauri/src/scheduler.rs";
+
+fn reaches_into_autopilot(path: &str, body: &str) -> Vec<String> {
+    let inside = path.contains("packages/core/src/autopilot/");
+    if inside || path.ends_with(AUTOPILOT_ENTRY) {
+        return Vec::new();
+    }
+    body.lines()
+        .enumerate()
+        .filter(|(_, l)| !is_whole_line_comment(l) && l.contains("autopilot::"))
+        .map(|(n, l)| format!("{path}:{}: {}", n + 1, l.trim()))
+        .collect()
+}
+
+#[test]
+fn only_the_scheduler_reaches_into_the_autopilot_module() {
+    let root = workspace_root();
+    let mut offenders = Vec::new();
+    for dir in SCAN_ROOTS {
+        for (path, body) in sources_under(&root.join(dir)) {
+            offenders.extend(reaches_into_autopilot(&path.to_string_lossy(), &body));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a module outside autopilot/ and the scheduler uses the autopilot module, which acts as \
+         Autopilot under a grant. Offending lines:\n  {}",
+        offenders.join("\n  ")
+    );
+    assert_eq!(
+        reaches_into_autopilot(
+            "packages/sidecar/src/planted.ts",
+            "import { x } from 'autopilot::batch';\n"
+        )
+        .len(),
+        1,
+        "the matcher fires on a planted reference"
     );
 }
 

@@ -46,6 +46,9 @@ vi.mock("../../adapters/tauri", () => ({
   projectHide: (projectId: string) => invokeCommandMock("project_hide", { projectId }),
   projectRename: (projectId: string, name: string) => invokeCommandMock("project_rename", { projectId, name }),
   projectLandingGet: (projectId: string) => invokeCommandMock("project_landing_get", { projectId }),
+  projectMirrorGet: (projectId: string) => invokeCommandMock("project_mirror_get", { projectId }),
+  projectMirrorSet: (projectId: string, setting: Record<string, unknown>) =>
+    invokeCommandMock("project_mirror_set", { projectId, ...setting }),
   projectLandingSet: (projectId: string, setting: Record<string, unknown>) =>
     invokeCommandMock("project_landing_set", { projectId, ...setting }),
   storyGet: (storyId: string) => storyGetMock(storyId),
@@ -828,7 +831,7 @@ describe("ProjectRail's Rename (issue #1762)", () => {
     const trigger = screen.getByRole("button", { name: "Project actions for HighKnow-harness" });
     fireEvent.keyDown(trigger, { key: "Enter" });
     const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
-    expect(items).toEqual(["Rename…", "Landing…", "Remove from Flywheel…"]);
+    expect(items).toEqual(["Rename…", "Landing…", "Issue mirror…", "Remove from Flywheel…"]);
   });
 
   it("opens on the current name, names the key that stays, and keeps Rename off until the name changes", async () => {
@@ -945,6 +948,85 @@ describe("ProjectRail's Landing (issue #1757, ADR 0042)", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Landing command" }), { target: { value: "x" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("one line");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("ProjectRail's Issue mirror (issue #2118, ADR 0049)", () => {
+  const alpha = project({ id: "p1", name: "HighKnow-harness", keyPrefix: "FLY" });
+  const stored = { enabled: false, repo: null, automationLogins: [] };
+
+  async function openDialog() {
+    const trigger = screen.getByRole("button", { name: "Project actions for HighKnow-harness" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Issue mirror…" }));
+    return screen.findByRole("dialog");
+  }
+
+  beforeEach(() => {
+    invokeCommandMock.mockImplementation((command: string) =>
+      command === "project_mirror_get" ? Promise.resolve(stored) : Promise.resolve(undefined),
+    );
+  });
+
+  it("opens off, as stored, and sends the switch, the repository and the logins once", async () => {
+    renderWithClient(<ProjectRail projects={[alpha]} currentProjectId="p1" onSelect={() => {}} />);
+    const dialog = await openDialog();
+    const on = await within(dialog).findByRole("checkbox", { name: "Mirror to GitHub" });
+    expect(on).not.toBeChecked();
+    fireEvent.click(on);
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Repository" }), { target: { value: "acme/app" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Automation logins" }), {
+      target: { value: "dependabot[bot], ci-bot" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeCommandMock).toHaveBeenCalledWith("project_mirror_set", {
+        projectId: "p1",
+        enabled: true,
+        repo: "acme/app",
+        automationLogins: ["dependabot[bot]", "ci-bot"],
+      }),
+    );
+    expect(invokeCommandMock.mock.calls.filter(([command]) => command === "project_mirror_set")).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("turns a stored mirror off and keeps its repository", async () => {
+    invokeCommandMock.mockImplementation((command: string) =>
+      command === "project_mirror_get"
+        ? Promise.resolve({ enabled: true, repo: "acme/app", automationLogins: ["ci-bot"] })
+        : Promise.resolve(undefined),
+    );
+    renderWithClient(<ProjectRail projects={[alpha]} currentProjectId="p1" onSelect={() => {}} />);
+    const dialog = await openDialog();
+    const on = await within(dialog).findByRole("checkbox", { name: "Mirror to GitHub" });
+    expect(on).toBeChecked();
+    expect(within(dialog).getByRole("textbox", { name: "Repository" })).toHaveValue("acme/app");
+    fireEvent.click(on);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(invokeCommandMock).toHaveBeenCalledWith("project_mirror_set", {
+        projectId: "p1",
+        enabled: false,
+        repo: "acme/app",
+        automationLogins: ["ci-bot"],
+      }),
+    );
+  });
+
+  it("shows the core's refusal and keeps the dialog open", async () => {
+    invokeCommandMock.mockImplementation((command: string) =>
+      command === "project_mirror_get"
+        ? Promise.resolve(stored)
+        : Promise.reject("The mirror repository is written owner/name."),
+    );
+    renderWithClient(<ProjectRail projects={[alpha]} currentProjectId="p1" onSelect={() => {}} />);
+    const dialog = await openDialog();
+    await within(dialog).findByRole("checkbox", { name: "Mirror to GitHub" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Repository" }), { target: { value: "nope" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("The mirror repository is written owner/name.");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

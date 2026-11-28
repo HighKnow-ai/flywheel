@@ -3,6 +3,7 @@
 //! Owns the SQLite connection exclusively (no other crate in this workspace opens the
 //! database file directly, per `ARCHITECTURE.md` Anti-Pattern 3 and D-03).
 
+pub mod autopilot;
 pub mod branch;
 pub mod check_runner;
 pub mod context_packet;

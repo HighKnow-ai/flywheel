@@ -42,7 +42,7 @@ describe("the state vocabulary", () => {
     for (const [state, entry] of Object.entries(STATE_VOCABULARY)) byTone[entry.tone].push(state);
     expect(byTone.attention.sort()).toEqual(["blocked", "waiting_on_you"]);
     expect(byTone.running.sort()).toEqual(["doing", "running"]);
-    expect(byTone.destructive.sort()).toEqual(["abandoned", "ci_failed", "failed", "stopped"]);
+    expect(byTone.destructive.sort()).toEqual(["abandoned", "ci_failed", "escalated", "failed", "stopped"]);
     for (const state of [
       "shaping",
       "ready",

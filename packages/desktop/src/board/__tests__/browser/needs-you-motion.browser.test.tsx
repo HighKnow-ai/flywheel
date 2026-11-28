@@ -18,13 +18,14 @@ import { NeedsYouList } from "../../NeedsYou";
 import { needsYouQueryKey } from "../../../fleet/useFleet";
 import type { NeedsYouItemDto } from "../../../adapters/tauri";
 import { at } from "../../../test/present";
+import { kindFields } from "../../../test/needsYouKinds";
 
 const reduced = import.meta.env.VITE_EXPECT_MOTION === "reduce";
 
 function review(id: string): NeedsYouItemDto {
   return {
     kind: "review",
-    rank: 3,
+    ...kindFields("review"),
     id,
     since: "2026-10-23T09:00:00Z",
     record: { kind: "story", id: `s-${id}`, key: `FLY-${id}`, title: `Story ${id}`, state: null },

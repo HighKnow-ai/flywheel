@@ -17,6 +17,8 @@
  * happened in a toast, and the decided card collapses out (`board/leaving.tsx`) as the next takes the keyboard.
  * The drawer shows Skeleton on its first read, Empty with nothing in it and ReadError when the read fails.
  *
+ * The learning edge's Proposals (a constraint drawn from the Run ledger) have their own group after GitHub's.
+ *
  * A judged-on change (an amended criterion or Epic spec) is not here: it is its own Needs-you item (issue #163).
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -33,6 +35,7 @@ import {
   FilePen,
   FilePlus2,
   Flag,
+  History,
   Inbox,
   Layers,
   Lightbulb,
@@ -48,7 +51,8 @@ import {
   type TriageProposalDto,
 } from "../adapters/tauri";
 import { DuplicateFlag } from "./DuplicateFlag";
-import { intakeOf, type IntakeInfo } from "./intake";
+import { intakeOf, putBackIssueOf, type IntakeInfo } from "./intake";
+import { isLearningEdge } from "./learningEdge";
 import { DECIDED, EvidenceLine, notifyDecided, proposalKindWords } from "./proposalWords";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
@@ -284,14 +288,21 @@ interface Group {
   cards: [TriageProposalDto, ...TriageProposalDto[]];
 }
 
-/** The issues opened on GitHub come first, under one heading: none of them lands on an Epic yet. */
+/**
+ * The issues opened on GitHub come first, under one heading: none of them lands on an Epic yet. The learning
+ * edge's Proposals follow in a group of their own, since no running Story filed them.
+ */
 function groupsOf(rows: TriageProposalDto[]): Group[] {
   const groups: Group[] = [];
   const fromGithub = rows.filter((row) => intakeOf(row.proposal));
   if (fromGithub.length > 0) {
     groups.push({ key: "github", epicId: null, cards: fromGithub as Group["cards"] });
   }
-  for (const row of rows.filter((r) => !intakeOf(r.proposal))) {
+  const fromLearningEdge = rows.filter((row) => isLearningEdge(row.proposal));
+  if (fromLearningEdge.length > 0) {
+    groups.push({ key: "learning-edge", epicId: null, cards: fromLearningEdge as Group["cards"] });
+  }
+  for (const row of rows.filter((r) => !intakeOf(r.proposal) && !isLearningEdge(r.proposal))) {
     const key = row.proposal.epicId ?? "roadmap";
     const last = groups[groups.length - 1];
     if (last && last.key === key) last.cards.push(row);
@@ -580,6 +591,7 @@ function TriageList({
 function GroupHeading({ id, first, count }: { id: string; first: TriageProposalDto; count: number }) {
   const roadmap = first.proposal.epicId === null;
   const github = intakeOf(first.proposal) !== null;
+  const learningEdge = isLearningEdge(first.proposal);
   return (
     <h3
       id={id}
@@ -590,6 +602,11 @@ function GroupHeading({ id, first, count }: { id: string; first: TriageProposalD
         <>
           <Inbox aria-hidden="true" size={16} className="shrink-0 text-muted-foreground" />
           <span className="min-w-0 truncate">From GitHub</span>
+        </>
+      ) : learningEdge ? (
+        <>
+          <History aria-hidden="true" size={16} className="shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate">Learning edge</span>
         </>
       ) : roadmap ? (
         <>
@@ -629,6 +646,11 @@ function ReorderDiff({ t }: { t: TriageProposalDto }) {
       </dd>
     </dl>
   );
+}
+
+/** Where a put-back Proposal came from, as the mirror records it. */
+function fromGithubWords(issue: number | null): string {
+  return issue === null ? "From GitHub" : `From GitHub: #${issue}`;
 }
 
 /** Who opened the issue, which one it is, and where to read it. */
@@ -742,6 +764,8 @@ function TriageCard({
   const title = titleOf(t);
   const subject = subjectOf(t);
   const intake = intakeOf(p);
+  const learningEdge = isLearningEdge(p);
+  const putBack = putBackIssueOf(p);
   return (
     <LeavingItem
       leaving={leaving}
@@ -773,7 +797,13 @@ function TriageCard({
             notifyDecided(
               DECIDED[decision],
               subject,
-              intake ? `Opened on GitHub by ${intake.author}` : `Filed by ${t.storyKey}`,
+              intake
+                ? `Opened on GitHub by ${intake.author}`
+                : learningEdge
+                  ? "Proposed by the learning edge"
+                  : putBack === undefined
+                    ? `Filed by ${t.storyKey}`
+                    : fromGithubWords(putBack),
             );
             await afterDecide();
           }}
@@ -798,6 +828,12 @@ function TriageCard({
           )}
           {intake ? (
             <IntakeSource intake={intake} />
+          ) : learningEdge ? (
+            <p className="m-0 text-meta text-subtle-foreground">Drawn from the Run ledger by the retro pass</p>
+          ) : putBack !== undefined ? (
+            <p data-field="github-source" className="m-0 text-meta text-subtle-foreground">
+              {fromGithubWords(putBack)}
+            </p>
           ) : (
             <p className="m-0 flex min-w-0 items-baseline gap-1.5 text-meta text-subtle-foreground">
               <span className="shrink-0">Filed by</span>

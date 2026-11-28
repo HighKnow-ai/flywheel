@@ -143,3 +143,22 @@ pub fn epic_set_state(
     emit_change(&app, project_id.as_deref(), "epic", Some(&epic_id));
     Ok(())
 }
+
+/// Withdraw Autopilot's grant on an Epic. Work already running finishes; nothing new of the Epic
+/// starts. Developer only; an id, no actor.
+#[tauri::command]
+pub fn epic_autopilot_withdraw(
+    state: State<AppState>,
+    app: AppHandle,
+    epic_id: String,
+) -> Result<(), String> {
+    let mut conn = state.db.lock().map_err(|e| e.to_string())?;
+    let actor_id =
+        flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
+    flywheel_core::domain::authority::withdraw_grant(&mut conn, &actor_id, &epic_id)
+        .map_err(|e| format!("{e:#}"))?;
+    let project_id = super::project_of(&conn, "epics", &epic_id);
+    drop(conn);
+    emit_change(&app, project_id.as_deref(), "epic", Some(&epic_id));
+    Ok(())
+}

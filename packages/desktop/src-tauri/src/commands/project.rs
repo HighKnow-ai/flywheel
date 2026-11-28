@@ -246,3 +246,51 @@ pub fn project_restore(
         flywheel_core::domain::project::list_projects(&conn).map_err(|e| e.to_string())?;
     Ok(projects.into_iter().map(ProjectDto::from).collect())
 }
+
+/// Pause Autopilot in a project: its tick starts nothing there, and running sessions finish.
+/// Developer only; an id, no actor.
+#[tauri::command]
+pub fn project_autopilot_pause(
+    state: State<AppState>,
+    app: AppHandle,
+    project_id: String,
+) -> Result<(), String> {
+    set_autopilot_paused(&state, &app, &project_id, true)
+}
+
+/// Resume Autopilot in a paused project: the next tick starts its Ready Stories again.
+#[tauri::command]
+pub fn project_autopilot_resume(
+    state: State<AppState>,
+    app: AppHandle,
+    project_id: String,
+) -> Result<(), String> {
+    set_autopilot_paused(&state, &app, &project_id, false)
+}
+
+fn set_autopilot_paused(
+    state: &State<AppState>,
+    app: &AppHandle,
+    project_id: &str,
+    paused: bool,
+) -> Result<(), String> {
+    use flywheel_core::domain::autopilot_pause::{pause_project, resume_project};
+    let project_id = project_id.trim();
+    if project_id.is_empty() {
+        return Err("project id is required".to_string());
+    }
+    let mut conn = state.db.lock().map_err(|e| e.to_string())?;
+    let actor_id =
+        flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
+    let changed = if paused {
+        pause_project(&mut conn, &actor_id, project_id)
+    } else {
+        resume_project(&mut conn, &actor_id, project_id)
+    }
+    .map_err(|e| format!("{e:#}"))?;
+    drop(conn);
+    if changed {
+        emit_change(app, Some(project_id), "project", Some(project_id));
+    }
+    Ok(())
+}

@@ -5,8 +5,14 @@
 //! Built from literal SQL (bound through `params![]`, never assembled with `format!`) and the existing
 //! derivations, never from a stored state:
 //!
+//! The kinds, their ranks and their payloads are one table, `needs_you_kinds::KINDS`.
+//!
 //! 1. **Gated actions, permission requests and agent questions**, one item per pending request a live
 //!    Story session holds (`query::permissions`' predicate), mixed by age.
+//!    **Escalated Stories**: a Story past its third correction in the Run ledger
+//!    (`run_ledger::ESCALATION_CORRECTIONS`), derived, never stored. **Parked Stories**: `stories.parked_at`
+//!    set, with its reason. Each stands in for the Story's Stopped and Review items. **Yours**: a Ready
+//!    prepare-only Story (`stories.prepare_only`), which Autopilot never starts.
 //! 2. **Stopped Stories**: `query::sessions::stopped_session_for_story`, leaving out a stop the developer
 //!    made (`stopped_by_developer`). A missing worktree (`query::recovery`) is a Stopped-kind item too,
 //!    whose action is Recreate, and it stands in for the Story's other Story items.
@@ -36,53 +42,7 @@ use crate::domain::question::is_question;
 use crate::query::recovery::missing_worktrees_for_project;
 use crate::query::sessions::stopped_session_for_story;
 
-/// What an item waits on the developer for, in spec §2's order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NeedsYouKind {
-    GatedAction,
-    PermissionRequest,
-    /// An agent's question (`AskUserQuestion`), answered rather than allowed.
-    Question,
-    /// A Stopped Story, or one whose worktree is missing (`NeedsYouItem::missing_worktree`).
-    Stopped,
-    Review,
-    /// A Proposal that changes what a Story is judged on (issue #163), ranked with Review.
-    JudgedOn,
-    ConfirmExitTest,
-    /// The Proposals filed during execution, as one row (issue #162).
-    Proposals,
-    ShapingRound,
-}
-
-impl NeedsYouKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            NeedsYouKind::GatedAction => "gated_action",
-            NeedsYouKind::PermissionRequest => "permission_request",
-            NeedsYouKind::Question => "question",
-            NeedsYouKind::Stopped => "stopped",
-            NeedsYouKind::Review => "review",
-            NeedsYouKind::JudgedOn => "judged_on",
-            NeedsYouKind::ConfirmExitTest => "confirm_exit_test",
-            NeedsYouKind::Proposals => "proposals",
-            NeedsYouKind::ShapingRound => "shaping_round",
-        }
-    }
-
-    /// The kind's place in spec §2's order; kinds that share a rank are mixed by age.
-    pub fn rank(self) -> u8 {
-        match self {
-            NeedsYouKind::GatedAction
-            | NeedsYouKind::PermissionRequest
-            | NeedsYouKind::Question => 1,
-            NeedsYouKind::Stopped => 2,
-            NeedsYouKind::Review | NeedsYouKind::JudgedOn => 3,
-            NeedsYouKind::ConfirmExitTest => 4,
-            NeedsYouKind::Proposals => 5,
-            NeedsYouKind::ShapingRound => 6,
-        }
-    }
-}
+pub use super::needs_you_kinds::NeedsYouKind;
 
 /// The board record an item is about.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +125,26 @@ pub struct NeedsYouJudgedOn {
     pub duplicate: Option<DuplicateOf>,
 }
 
+/// An Escalated Story: how many corrections it took, and the last one's evidence.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeedsYouEscalation {
+    pub corrections: i64,
+    pub last_correction: Option<String>,
+}
+
+/// A Parked Story: the request that parked it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeedsYouParked {
+    pub reason: String,
+}
+
+/// A Story that is the Developer's own: the Epic it belongs to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NeedsYouYours {
+    pub epic_key: String,
+    pub epic_title: String,
+}
+
 /// One thing waiting on the developer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NeedsYouItem {
@@ -193,6 +173,9 @@ pub struct NeedsYouItem {
     pub conflicts: Vec<String>,
     pub proposals: Option<NeedsYouProposals>,
     pub judged_on: Option<NeedsYouJudgedOn>,
+    pub escalation: Option<NeedsYouEscalation>,
+    pub parked: Option<NeedsYouParked>,
+    pub yours: Option<NeedsYouYours>,
 }
 
 impl NeedsYouItem {
@@ -213,6 +196,9 @@ impl NeedsYouItem {
             conflicts: Vec::new(),
             proposals: None,
             judged_on: None,
+            escalation: None,
+            parked: None,
+            yours: None,
         }
     }
 }
@@ -236,6 +222,22 @@ const REQUESTS_SQL: &str =
     JOIN stories s ON s.id = ar.story_id \
     WHERE ar.project_id = ?1 AND ar.kind = 'story' AND ar.status IN ('running', 'blocked') \
         AND pr.status = 'pending' AND pr.expired_at IS NULL";
+
+/// Stories with at least `?2` Correction rows in the Run ledger, still open.
+const ESCALATED_SQL: &str = "SELECT s.id, s.key, s.title, c.n, c.last_at, \
+        (SELECT l.evidence_ref FROM run_ledger l WHERE l.subject_type = 'story' AND l.subject_id = s.id \
+            AND l.kind = 'correction' ORDER BY l.recorded_at DESC, l.id DESC LIMIT 1) \
+    FROM stories s \
+    JOIN (SELECT subject_id, COUNT(*) AS n, MAX(recorded_at) AS last_at FROM run_ledger \
+            WHERE subject_type = 'story' AND kind = 'correction' GROUP BY subject_id) c ON c.subject_id = s.id \
+    WHERE s.project_id = ?1 AND c.n >= ?2 AND s.state NOT IN ('merged', 'dropped')";
+
+const PARKED_SQL: &str = "SELECT id, key, title, parked_at, parked_reason FROM stories \
+    WHERE project_id = ?1 AND parked_at IS NOT NULL AND state NOT IN ('merged', 'dropped')";
+
+const YOURS_SQL: &str = "SELECT s.id, s.key, s.title, s.updated_at, e.key, e.title \
+    FROM stories s JOIN epics e ON e.id = s.epic_id \
+    WHERE s.project_id = ?1 AND s.prepare_only = 1 AND s.state = 'ready' AND s.parked_at IS NULL";
 
 const RUNNING_STORIES_SQL: &str = "SELECT id, key, title, updated_at, \
         (SELECT t.title FROM tasks t WHERE t.story_id = stories.id AND t.state = 'doing' LIMIT 1) \
@@ -336,8 +338,20 @@ pub fn needs_you(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<Need
 pub fn needs_you_waits(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<NeedsYouItem>> {
     let mut items = Vec::new();
     push_requests(conn, project_id, &mut items)?;
-    let missing = missing_worktrees_for_project(conn, project_id)?;
-    let missing_ids: Vec<&str> = missing.iter().map(|m| m.story_id.as_str()).collect();
+    push_escalated(conn, project_id, &mut items)?;
+    push_parked(conn, project_id, &mut items)?;
+    // An Escalated or Parked Story is one item: it stands in for its Stopped and Review items.
+    let standing_in: Vec<String> = items
+        .iter()
+        .filter(|i| matches!(i.kind, NeedsYouKind::Escalated | NeedsYouKind::Parked))
+        .map(|i| i.id.clone())
+        .collect();
+    let missing: Vec<_> = missing_worktrees_for_project(conn, project_id)?
+        .into_iter()
+        .filter(|m| !standing_in.contains(&m.story_id))
+        .collect();
+    let mut missing_ids: Vec<&str> = missing.iter().map(|m| m.story_id.as_str()).collect();
+    missing_ids.extend(standing_in.iter().map(String::as_str));
     push_stopped(conn, project_id, &missing_ids, &mut items)?;
     for m in &missing {
         let mut item = NeedsYouItem::new(
@@ -355,6 +369,7 @@ pub fn needs_you_waits(conn: &Connection, project_id: &str) -> anyhow::Result<Ve
     }
     push_review(conn, project_id, &missing_ids, &mut items)?;
     push_judged_on(conn, project_id, &mut items)?;
+    push_yours(conn, project_id, &mut items)?;
     push_confirm_exit_test(conn, project_id, &mut items)?;
     push_proposals(conn, project_id, &mut items)?;
     push_rounds(conn, project_id, &mut items)?;
@@ -402,6 +417,99 @@ fn push_requests(
         .collect::<Result<Vec<_>, _>>()
         .context("failed to read the requests waiting on you")?;
     items.extend(rows);
+    Ok(())
+}
+
+fn push_escalated(
+    conn: &Connection,
+    project_id: &str,
+    items: &mut Vec<NeedsYouItem>,
+) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare(ESCALATED_SQL)?;
+    let rows = stmt
+        .query_map(
+            params![
+                project_id,
+                crate::domain::run_ledger::ESCALATION_CORRECTIONS
+            ],
+            |row| {
+                let id: String = row.get(0)?;
+                let mut item = NeedsYouItem::new(
+                    NeedsYouKind::Escalated,
+                    id.clone(),
+                    row.get(4)?,
+                    story_record(id, row.get(1)?, row.get(2)?),
+                );
+                item.escalation = Some(NeedsYouEscalation {
+                    corrections: row.get(3)?,
+                    last_correction: row.get(5)?,
+                });
+                Ok(item)
+            },
+        )?
+        .collect::<Result<Vec<_>, _>>()
+        .context("failed to read the Escalated Stories")?;
+    items.extend(rows);
+    Ok(())
+}
+
+fn push_parked(
+    conn: &Connection,
+    project_id: &str,
+    items: &mut Vec<NeedsYouItem>,
+) -> anyhow::Result<()> {
+    let escalated: Vec<String> = items
+        .iter()
+        .filter(|i| i.kind == NeedsYouKind::Escalated)
+        .map(|i| i.id.clone())
+        .collect();
+    let mut stmt = conn.prepare(PARKED_SQL)?;
+    let rows = stmt
+        .query_map(params![project_id], |row| {
+            let id: String = row.get(0)?;
+            let mut item = NeedsYouItem::new(
+                NeedsYouKind::Parked,
+                id.clone(),
+                row.get(3)?,
+                story_record(id, row.get(1)?, row.get(2)?),
+            );
+            item.parked = Some(NeedsYouParked {
+                reason: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            });
+            Ok(item)
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .context("failed to read the Parked Stories")?;
+    // A Story both Escalated and Parked is one item, and it is the Escalation.
+    items.extend(rows.into_iter().filter(|i| !escalated.contains(&i.id)));
+    Ok(())
+}
+
+fn push_yours(
+    conn: &Connection,
+    project_id: &str,
+    items: &mut Vec<NeedsYouItem>,
+) -> anyhow::Result<()> {
+    let mut stmt = conn.prepare(YOURS_SQL)?;
+    let rows = stmt
+        .query_map(params![project_id], |row| {
+            let id: String = row.get(0)?;
+            let mut item = NeedsYouItem::new(
+                NeedsYouKind::Yours,
+                id.clone(),
+                row.get(3)?,
+                story_record(id, row.get(1)?, row.get(2)?),
+            );
+            item.yours = Some(NeedsYouYours {
+                epic_key: row.get(4)?,
+                epic_title: row.get(5)?,
+            });
+            Ok(item)
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .context("failed to read the Developer's own Stories")?;
+    let claimed: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+    items.extend(rows.into_iter().filter(|i| !claimed.contains(&i.id)));
     Ok(())
 }
 

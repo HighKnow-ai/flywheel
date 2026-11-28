@@ -1220,6 +1220,25 @@ export interface ProjectLandingDto {
   detectedForge: "github" | "gitlab" | null;
 }
 
+/** A project's Issue mirror setting (ADR 0049) — mirrors `commands/mirror.rs`'s `ProjectMirrorDto`. */
+export interface ProjectMirrorDto {
+  enabled: boolean;
+  /** `owner/name`; `null` means the repository `origin` names. */
+  repo: string | null;
+  /** Forge logins of the project's own automation, whose issues are trusted as the developer's are. */
+  automationLogins: string[];
+}
+
+/** A project's Issue mirror setting. Read-only. */
+export async function projectMirrorGet(projectId: string): Promise<ProjectMirrorDto> {
+  return invokeCommand<ProjectMirrorDto>("project_mirror_get", { projectId });
+}
+
+/** Turn the mirror on or off and set what it needs. The core refuses a bad repository or login in words the dialog shows. */
+export async function projectMirrorSet(projectId: string, setting: ProjectMirrorDto): Promise<ProjectMirrorDto> {
+  return invokeCommand<ProjectMirrorDto>("project_mirror_set", { projectId, ...setting });
+}
+
 /** The request a Story waits for, or `null` when it never landed. Read-only. */
 export async function storyLanding(storyId: string): Promise<StoryLandingDto | null> {
   return invokeCommand<StoryLandingDto | null>("story_landing", { storyId });
@@ -1328,6 +1347,73 @@ export async function storyMakeReadyOffer(storyId: string): Promise<MakeReadyOff
  * with no criterion and a Story whose Epic is still being shaped. */
 export async function storyMakeReady(storyId: string): Promise<void> {
   return invokeCommand<void>("story_make_ready", { storyId });
+}
+
+/** Why a Story stays with the Developer on an Epic Proposal (`domain::epic_proposal::ExceptionReason`). */
+export type ProposalExceptionReasonDto =
+  | { kind: "prepareOnly" }
+  | { kind: "noCheck"; criteria: string[] }
+  | { kind: "parked"; reason: string }
+  | { kind: "shapeCheck"; reasons: string[] };
+
+export type ProposalChoiceDto = "owner" | "shaping";
+export type ProposalTakenByDto = "autopilot" | "you" | "shaping";
+
+export interface ProposalStoryDto {
+  id: string;
+  key: string;
+  title: string;
+  /** 1-based; every Story is wave 1 until Story blockers exist. */
+  wave: number;
+  blockedBy: { storyId: string; key: string; waitsOnOwner: boolean }[];
+  criteria: { id: string; statement: string; hasCheck: boolean }[];
+  checks: number;
+  reasons: ProposalExceptionReasonDto[];
+  choice: ProposalChoiceDto | null;
+  takenBy: ProposalTakenByDto;
+}
+
+/** The Epic Proposal read model (`epic_proposal_get`): the verdict numbers, the exception cards first, every
+ * Story in Epic order, and the waves as lists of Story ids. */
+export interface EpicProposalDto {
+  epicId: string;
+  projectId: string;
+  key: string;
+  title: string;
+  problem: string | null;
+  scope: string | null;
+  outOfScope: string | null;
+  exitTest: string | null;
+  proposedAt: string;
+  verdict: { total: number; autopilot: number; needYou: number; withYou: number; inShaping: number };
+  exceptions: ProposalStoryDto[];
+  stories: ProposalStoryDto[];
+  waves: string[][];
+  firstStartKey: string | null;
+}
+
+export async function epicProposalGet(epicId: string): Promise<EpicProposalDto | null> {
+  return invokeCommand<EpicProposalDto | null>("epic_proposal_get", { epicId });
+}
+
+/** Shaping hands the Epic to the Developer. */
+export async function epicProposalSubmit(epicId: string): Promise<void> {
+  return invokeCommand<void>("epic_proposal_submit", { epicId });
+}
+
+/** Accept: one grant, the Epic Ready and its Stories Ready. The Developer's act; the core refuses any other. */
+export async function epicProposalAccept(epicId: string): Promise<void> {
+  return invokeCommand<void>("epic_proposal_accept", { epicId });
+}
+
+/** Send the Epic back to Shaping. The note is required; the core refuses a blank one. */
+export async function epicProposalSendBack(epicId: string, note: string): Promise<void> {
+  return invokeCommand<void>("epic_proposal_send_back", { epicId, note });
+}
+
+/** Settle one Story's exception card, or clear it with `null`. */
+export async function epicProposalChoose(storyId: string, choice: ProposalChoiceDto | null): Promise<void> {
+  return invokeCommand<void>("epic_proposal_choose", { storyId, choice });
 }
 
 /** A note the developer sent to a running session — mirrors `commands/steer.rs`'s `NoteDto`.
@@ -1753,9 +1839,12 @@ export type NeedsYouKind =
   | "gated_action"
   | "permission_request"
   | "question"
+  | "escalated"
+  | "parked"
   | "stopped"
   | "review"
   | "judged_on"
+  | "yours"
   | "confirm_exit_test"
   | "proposals"
   | "shaping_round";
@@ -1787,8 +1876,10 @@ export interface NeedsYouJudgedOnDto {
 /** One Needs-you item — mirrors `commands/needs_you.rs`'s `NeedsYouItemDto`. Ranked by the core. */
 export interface NeedsYouItemDto {
   kind: NeedsYouKind;
-  /** Its place in spec §2's order; kinds sharing a rank are mixed by age. */
+  /** Its place in the order (decision #2094); kinds sharing a rank are mixed by age. */
   rank: number;
+  /** The kind's word, from the core's one table of kinds. */
+  label: string;
   id: string;
   /** Since when it has waited (RFC 3339). */
   since: string;
@@ -1829,6 +1920,12 @@ export interface NeedsYouItemDto {
   /** The Proposals row (issue #162): "n from m Stories", and where they land. */
   proposals: { count: number; stories: number; epics: number; roadmap: boolean } | null;
   judgedOn: NeedsYouJudgedOnDto | null;
+  /** Escalated: a Story past its third correction, and the last correction's evidence. */
+  escalation: { corrections: number; lastCorrection: string | null } | null;
+  /** Parked: the request that parked the Story. */
+  parked: { reason: string } | null;
+  /** Yours: the Epic of the prepare-only Story. */
+  yours: { epicKey: string; epicTitle: string } | null;
 }
 
 export async function needsYouList(projectId: string): Promise<NeedsYouItemDto[]> {

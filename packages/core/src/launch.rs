@@ -88,6 +88,9 @@ fn entry_rule<'a>(
                     "Start needs a Ready Story; this one is {current}"
                 )));
             }
+            if let Some(reason) = crate::domain::story_blockers::start_blocker(conn, story_id) {
+                return Err(Refused(format!("Start is blocked: {reason}")));
+            }
             Ok(instruction)
         }
         Intent::Resume { note } => {

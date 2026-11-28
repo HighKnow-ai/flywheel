@@ -11,6 +11,9 @@ import { useTriageDrawer } from "../triageStore";
 import { resetUiState } from "../../state/uiStore";
 import type { TriageProposalDto } from "../../adapters/tauri";
 
+let putBack: number | null | undefined;
+const cards = () => (putBack === undefined ? [intakeCard(true)] : [putBackCard(putBack)]);
+
 const proposalAmend = vi.fn();
 const proposalReject = vi.fn();
 const proposalAccept = vi.fn();
@@ -20,7 +23,7 @@ vi.mock("../../adapters/tauri", async () => {
   const actual = await vi.importActual<typeof import("../../adapters/tauri")>("../../adapters/tauri");
   return {
     ...actual,
-    proposalListForTriage: () => Promise.resolve([intakeCard(true)]),
+    proposalListForTriage: () => Promise.resolve(cards()),
     milestoneList: () => Promise.resolve([{ id: "m1" }]),
     epicList: () =>
       Promise.resolve([
@@ -77,7 +80,26 @@ function intakeCard(outside: boolean): TriageProposalDto {
   };
 }
 
+function putBackCard(issue: number | null): TriageProposalDto {
+  const base = intakeCard(false);
+  return {
+    ...base,
+    proposal: {
+      ...base.proposal,
+      id: "p-back",
+      verb: "amend",
+      targetType: "story",
+      targetId: "s1",
+      payload: { source: "github", field: "title", text: "Edited there", ...(issue === null ? {} : { issue }) },
+    },
+    storyId: "s1",
+    targetKey: "FLY-3",
+    targetTitle: "Parser",
+  };
+}
+
 beforeEach(() => {
+  putBack = undefined;
   resetUiState();
   proposalAmend.mockReset().mockResolvedValue(undefined);
   proposalReject.mockReset().mockResolvedValue(undefined);
@@ -141,5 +163,24 @@ describe("Intake Proposals in the triage drawer", () => {
         }),
       ),
     );
+  });
+});
+
+describe("Proposals the mirror put back from GitHub", () => {
+  it("name GitHub and the issue, never a filing Story", async () => {
+    putBack = 77;
+    renderDrawer();
+    const drawer = await screen.findByRole("dialog", { name: /Triage Proposals/ });
+    const card = (await within(drawer).findByText("From GitHub: #77")).closest("[data-proposal-card]") as HTMLElement;
+    expect(card).toHaveAttribute("data-proposal-card", "p-back");
+    expect(within(card).queryByText("Filed by")).toBeNull();
+  });
+
+  it("say only From GitHub when the Proposal predates the issue number", async () => {
+    putBack = null;
+    renderDrawer();
+    const drawer = await screen.findByRole("dialog", { name: /Triage Proposals/ });
+    expect(await within(drawer).findByText("From GitHub")).toBeInTheDocument();
+    expect(within(drawer).queryByText("Filed by")).toBeNull();
   });
 });

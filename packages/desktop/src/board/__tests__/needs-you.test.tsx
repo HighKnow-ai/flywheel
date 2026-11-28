@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NeedsYouList, NeedsYouSheetButton } from "../NeedsYou";
 import { resetUiState, useUiStore } from "../../state/uiStore";
 import type { NeedsYouItemDto } from "../../adapters/tauri";
+import { kindFields } from "../../test/needsYouKinds";
 
 const notifySuccess = vi.fn();
 vi.mock("@/lib/notify", () => ({
@@ -54,7 +55,7 @@ vi.mock("../../adapters/tauri", async () => {
 function item(kind: NeedsYouItemDto["kind"], id: string, extra: Partial<NeedsYouItemDto> = {}): NeedsYouItemDto {
   return {
     kind,
-    rank: 1,
+    ...kindFields(kind),
     id,
     since: "2026-10-23T09:00:00Z",
     record: { kind: "story", id: `s-${id}`, key: `FLY-${id}`, title: `Story ${id}`, state: null },
@@ -620,5 +621,90 @@ describe("Needs you: loading, empty, failed, and what an action did (issue #203)
     await cards();
     expect(cardOf("1").querySelector("time")).toHaveClass("text-subtle-foreground");
     expect(cardOf("3").querySelector("time")).toHaveClass("text-subtle-foreground");
+  });
+});
+
+describe("Needs you under Autopilot (decision #2094)", () => {
+  const item2 = (kind: NeedsYouItemDto["kind"], id: string, extra: Partial<NeedsYouItemDto> = {}) =>
+    item(kind, id, extra);
+  const AUTOPILOT: NeedsYouItemDto[] = [
+    item2("permission_request", "a1", {
+      sessionId: "ses-a1",
+      request: {
+        id: "req-a1",
+        toolName: "Bash",
+        inputPayload: '{"command":"ls"}',
+        destructiveCategory: null,
+        suggestedRule: null,
+      },
+    }),
+    item2("escalated", "a2", {
+      escalation: { corrections: 3, lastCorrection: "The header row is still dropped" },
+    }),
+    item2("parked", "a3", { parked: { reason: "Bash: terraform apply" } }),
+    item2("stopped", "a4", { sessionId: "ses-a4", endingReason: "crash" }),
+    item2("review", "a5"),
+    item2("yours", "a6", { yours: { epicKey: "FLY-E1", epicTitle: "Roster" } }),
+  ];
+
+  it("draws Escalated, Parked and Yours among the old kinds in the core's order", async () => {
+    needsYouList.mockResolvedValue(AUTOPILOT);
+    const list = await cards();
+    expect(list.map((li) => li.getAttribute("data-kind"))).toEqual([
+      "permission_request",
+      "escalated",
+      "parked",
+      "stopped",
+      "review",
+      "yours",
+    ]);
+  });
+
+  it("words each new kind from the core's label, with its payload as the detail", async () => {
+    needsYouList.mockResolvedValue(AUTOPILOT);
+    await cards();
+    const escalated = cardOf("a2");
+    expect(within(escalated).getByText("Escalated")).toBeInTheDocument();
+    expect(
+      within(escalated).getByText(
+        "Corrected 3 times: the Story, not its session, is wrong · last: The header row is still dropped",
+      ),
+    ).toBeInTheDocument();
+    const parked = cardOf("a3");
+    expect(within(parked).getByText("Parked")).toBeInTheDocument();
+    expect(within(parked).getByText("Needs a one-way decision: Bash: terraform apply")).toBeInTheDocument();
+    const yours = cardOf("a6");
+    expect(within(yours).getByText("Yours")).toBeInTheDocument();
+    expect(within(yours).getByText("Prepare-only in FLY-E1 Roster: Autopilot never merges it")).toBeInTheDocument();
+  });
+
+  it("takes the word from the item, so a renamed kind needs no change here", async () => {
+    needsYouList.mockResolvedValue([item2("parked", "a3", { label: "Set aside", parked: { reason: "x" } })]);
+    await cards();
+    expect(within(cardOf("a3")).getByText("Set aside")).toBeInTheDocument();
+  });
+
+  it("wears red on Escalated only and never yellow on the new kinds", async () => {
+    needsYouList.mockResolvedValue(AUTOPILOT);
+    await cards();
+    expect(within(cardOf("a2")).getByText("Escalated").closest("[data-tone]")).toHaveAttribute(
+      "data-tone",
+      "destructive",
+    );
+    expect(within(cardOf("a3")).getByText("Parked").closest("[data-tone]")).toHaveAttribute("data-tone", "neutral");
+    expect(within(cardOf("a6")).getByText("Yours").closest("[data-tone]")).toHaveAttribute("data-tone", "neutral");
+    const lit = Array.from(document.querySelectorAll("[data-attention=waiting]")).map((el) =>
+      el.getAttribute("data-item-id"),
+    );
+    expect(lit).toEqual(["a1"]);
+  });
+
+  it("opens the Story from each new kind's action", async () => {
+    needsYouList.mockResolvedValue(AUTOPILOT);
+    await cards();
+    for (const id of ["a2", "a3", "a6"]) {
+      fireEvent.click(within(cardOf(id)).getByRole("button", { name: `Open FLY-${id} Story ${id}` }));
+      expect(useUiStore.getState().currentStoryId).toBe(`s-${id}`);
+    }
   });
 });

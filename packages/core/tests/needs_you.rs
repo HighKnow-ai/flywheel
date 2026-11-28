@@ -12,9 +12,11 @@
 
 mod common;
 
+use flywheel_core::domain::run_ledger::append_correction;
 use flywheel_core::domain::{epic, milestone, story};
 use flywheel_core::ids::new_id;
 use flywheel_core::query::needs_you::{needs_you, NeedsYouItem, NeedsYouKind};
+use flywheel_core::query::needs_you_kinds::{Payload, EPIC_PROPOSAL_RANK, KINDS};
 use rusqlite::{params, Connection};
 
 struct Board {
@@ -338,7 +340,7 @@ fn proposals_from_execution_are_one_row_n_from_m_stories() {
     );
     assert_eq!(row.record.kind, "project");
     assert_eq!(row.record.id.as_deref(), Some(b.project_id.as_str()));
-    assert_eq!(NeedsYouKind::Proposals.rank(), 5);
+    assert_eq!(NeedsYouKind::Proposals.rank(), 9);
     assert_eq!(NeedsYouKind::Proposals.as_str(), "proposals");
     let ranks: Vec<u8> = items.iter().map(|item| item.kind.rank()).collect();
     assert!(
@@ -1123,4 +1125,234 @@ fn only_pending_judged_on_proposals_are_items() {
         1,
         "only the New Story awaits triage"
     );
+}
+
+/// Decision #2094: every kind is one row of one table, and the ranks are the documented order, with
+/// rank 5 held for the Epic Proposal.
+#[test]
+fn the_kind_table_holds_each_kinds_rank_and_label_once() {
+    let mut names: Vec<&str> = KINDS.iter().map(|k| k.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), KINDS.len(), "a kind name is written once");
+    let ranked: Vec<(&str, u8)> = KINDS.iter().map(|k| (k.name, k.rank)).collect();
+    assert_eq!(
+        ranked,
+        vec![
+            ("gated_action", 1),
+            ("permission_request", 1),
+            ("question", 1),
+            ("escalated", 2),
+            ("parked", 3),
+            ("stopped", 4),
+            ("review", 6),
+            ("judged_on", 6),
+            ("yours", 7),
+            ("confirm_exit_test", 8),
+            ("proposals", 9),
+            ("shaping_round", 10),
+        ]
+    );
+    assert_eq!(EPIC_PROPOSAL_RANK, 5);
+    assert!(
+        KINDS.iter().all(|k| k.rank != EPIC_PROPOSAL_RANK),
+        "rank 5 is the Epic Proposal's"
+    );
+    for k in KINDS {
+        assert_eq!(k.kind.rank(), k.rank);
+        assert_eq!(k.kind.as_str(), k.name);
+        assert_eq!(k.kind.label(), k.label);
+    }
+}
+
+impl Board {
+    fn corrections(&mut self, story_id: &str, n: usize) {
+        for i in 0..n {
+            append_correction(
+                &self.conn,
+                &self.actor_id,
+                story_id,
+                None,
+                &format!("fix {i}"),
+            )
+            .unwrap();
+        }
+    }
+
+    fn park(&mut self, story_id: &str, reason: &str, at: &str) {
+        self.conn
+            .execute(
+                "UPDATE stories SET parked_at = ?1, parked_reason = ?2 WHERE id = ?3",
+                params![at, reason, story_id],
+            )
+            .unwrap();
+    }
+
+    fn prepare_only(&mut self, story_id: &str) {
+        self.conn
+            .execute(
+                "UPDATE stories SET prepare_only = 1 WHERE id = ?1",
+                params![story_id],
+            )
+            .unwrap();
+    }
+}
+
+/// Spec §13 and decision #2094: Escalated (2), Parked (3) and Yours (7) rank among today's kinds in the
+/// documented order, whatever their ages, and each carries the payload its row names.
+#[test]
+fn escalated_parked_and_yours_rank_with_the_old_kinds_and_carry_their_payload() {
+    let mut b = board();
+    let round_epic = b.epic("Rounds");
+    b.open_round(Some(&round_epic), None, false, "2026-10-01T00:00:00Z");
+
+    let (yours, _) = b.story("Yours to merge", "ready", "2026-10-02T00:00:00Z");
+    b.prepare_only(&yours);
+
+    let (review, _) = b.story("Handed off", "in_review", "2026-10-03T00:00:00Z");
+    b.session(
+        &review,
+        "2026-10-03T00:00:00Z",
+        Some(("2026-10-03T01:00:00Z", "handed_off")),
+    );
+
+    let (stopped, _) = b.story("Crashed", "running", "2026-10-04T00:00:00Z");
+    b.session(
+        &stopped,
+        "2026-10-04T00:00:00Z",
+        Some(("2026-10-04T01:00:00Z", "crash")),
+    );
+
+    let (parked, _) = b.story("Wants a one-way call", "running", "2026-10-05T00:00:00Z");
+    b.session(
+        &parked,
+        "2026-10-05T00:00:00Z",
+        Some(("2026-10-05T01:00:00Z", "ended_without_hand_off")),
+    );
+    b.park(&parked, "Bash: terraform apply", "2026-10-05T02:00:00Z");
+
+    let (escalated, _) = b.story("Fails again", "in_review", "2026-10-06T00:00:00Z");
+    b.corrections(&escalated, 3);
+
+    let (waiting, _) = b.story("Asks", "running", "2026-10-07T00:00:00Z");
+    let live = b.session(&waiting, "2026-10-07T00:00:00Z", None);
+    b.request(
+        &live,
+        &waiting,
+        "Bash",
+        r#"{"command":"ls"}"#,
+        None,
+        "2026-10-07T01:00:00Z",
+    );
+
+    let items = b.list();
+    assert_eq!(
+        kinds(&items),
+        vec![
+            NeedsYouKind::PermissionRequest,
+            NeedsYouKind::Escalated,
+            NeedsYouKind::Parked,
+            NeedsYouKind::Stopped,
+            NeedsYouKind::Review,
+            NeedsYouKind::Yours,
+            NeedsYouKind::ShapingRound,
+        ],
+        "the Escalated and Parked Stories stand in for their Review and Stopped items"
+    );
+    for item in &items {
+        assert!(
+            item.kind.spec().payload.is_carried_by(item),
+            "{:?} carries its payload",
+            item.kind
+        );
+    }
+    assert_ne!(Payload::Escalation, Payload::Parked);
+
+    let escalation = items[1].escalation.as_ref().expect("Escalated payload");
+    assert_eq!(escalation.corrections, 3);
+    assert_eq!(
+        escalation
+            .last_correction
+            .as_deref()
+            .map(|t| t.starts_with("fix")),
+        Some(true)
+    );
+    assert_eq!(items[1].id, escalated);
+    let last: String = b
+        .conn
+        .query_row(
+            "SELECT MAX(recorded_at) FROM run_ledger WHERE subject_id = ?1 AND kind = 'correction'",
+            params![escalated],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        items[1].since, last,
+        "it has waited since its last correction"
+    );
+
+    let reason = &items[2].parked.as_ref().expect("Parked payload").reason;
+    assert_eq!(reason, "Bash: terraform apply");
+    assert_eq!(items[2].id, parked);
+    assert_eq!(items[2].since, "2026-10-05T02:00:00Z");
+
+    let own = items[5].yours.as_ref().expect("Yours payload");
+    assert_eq!(own.epic_title, "Roster and Needs you");
+    assert_eq!(items[5].id, yours);
+}
+
+#[test]
+fn a_story_escalates_only_at_its_third_correction_and_only_while_open() {
+    let mut b = board();
+    let (two, _) = b.story("Two corrections", "running", "2026-10-01T00:00:00Z");
+    b.corrections(&two, 2);
+    let (merged, _) = b.story("Merged after three", "merged", "2026-10-02T00:00:00Z");
+    b.corrections(&merged, 3);
+    assert!(
+        b.list().is_empty(),
+        "two corrections, or a merged Story, do not escalate"
+    );
+
+    b.corrections(&two, 1);
+    assert_eq!(kinds(&b.list()), vec![NeedsYouKind::Escalated]);
+}
+
+#[test]
+fn a_story_both_escalated_and_parked_is_one_item_the_escalation() {
+    let mut b = board();
+    let (id, _) = b.story("Both", "running", "2026-10-01T00:00:00Z");
+    b.corrections(&id, 3);
+    b.park(&id, "needs a call", "2026-10-02T00:00:00Z");
+    assert_eq!(kinds(&b.list()), vec![NeedsYouKind::Escalated]);
+}
+
+#[test]
+fn only_a_ready_prepare_only_story_is_yours() {
+    let mut b = board();
+    let (plain, _) = b.story("Plain", "ready", "2026-10-01T00:00:00Z");
+    let _ = plain;
+    let (shaping, _) = b.story("Still shaping", "shaping", "2026-10-01T00:00:00Z");
+    b.prepare_only(&shaping);
+    assert!(b.list().is_empty());
+    let (ready, _) = b.story("One-way", "ready", "2026-10-01T00:00:00Z");
+    b.prepare_only(&ready);
+    assert_eq!(kinds(&b.list()), vec![NeedsYouKind::Yours]);
+}
+
+/// A learning-edge Proposal (no session; payload source `learning_edge`) awaits triage in the same
+/// Proposals row as the others.
+#[test]
+fn a_learning_edge_proposal_counts_in_the_proposals_row() {
+    let b = board();
+    b.conn
+        .execute(
+            "INSERT INTO proposals (id, project_id, session_id, epic_id, verb, target_type, payload, state, \
+             created_by, created_at) VALUES (?1, ?2, NULL, ?3, 'amend', 'epic', '{\"source\":\"learning_edge\"}', \
+             'pending', ?4, '2026-10-01T00:00:00Z')",
+            params![new_id(), b.project_id, b.epic_id, b.actor_id],
+        )
+        .unwrap();
+    let items = b.list();
+    assert_eq!(kinds(&items), vec![NeedsYouKind::Proposals]);
+    assert_eq!(items[0].proposals.as_ref().unwrap().count, 1);
 }

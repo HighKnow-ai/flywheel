@@ -79,13 +79,38 @@ pub struct NeedsYouJudgedOnDto {
     pub duplicate: Option<super::proposal::DuplicateOfDto>,
 }
 
-/// One item. `kind` is `gated_action`, `permission_request`, `question`, `stopped`, `review`,
-/// `judged_on`, `confirm_exit_test`, `proposals` or `shaping_round`; `rank` is its place in spec §2's order.
+/// An Escalated Story: its corrections, and the last one's evidence.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsYouEscalationDto {
+    pub corrections: i64,
+    pub last_correction: Option<String>,
+}
+
+/// A Parked Story: the request that parked it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsYouParkedDto {
+    pub reason: String,
+}
+
+/// A Story that is the Developer's own, and its Epic.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NeedsYouYoursDto {
+    pub epic_key: String,
+    pub epic_title: String,
+}
+
+/// One item. `kind`, `rank` and `label` come from the core's one table of kinds
+/// (`flywheel_core::query::needs_you_kinds::KINDS`).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NeedsYouItemDto {
     pub kind: String,
     pub rank: u8,
+    /// The kind's word, as the card's lead line reads it.
+    pub label: String,
     pub id: String,
     pub since: String,
     pub record: NeedsYouRecordDto,
@@ -101,6 +126,9 @@ pub struct NeedsYouItemDto {
     pub conflicts: Vec<String>,
     pub proposals: Option<NeedsYouProposalsDto>,
     pub judged_on: Option<NeedsYouJudgedOnDto>,
+    pub escalation: Option<NeedsYouEscalationDto>,
+    pub parked: Option<NeedsYouParkedDto>,
+    pub yours: Option<NeedsYouYoursDto>,
 }
 
 impl From<flywheel_core::query::needs_you::NeedsYouItem> for NeedsYouItemDto {
@@ -108,6 +136,7 @@ impl From<flywheel_core::query::needs_you::NeedsYouItem> for NeedsYouItemDto {
         Self {
             kind: item.kind.as_str().to_string(),
             rank: item.kind.rank(),
+            label: item.kind.label().to_string(),
             id: item.id,
             since: item.since,
             record: NeedsYouRecordDto {
@@ -148,6 +177,15 @@ impl From<flywheel_core::query::needs_you::NeedsYouItem> for NeedsYouItemDto {
                 stories: p.stories,
                 epics: p.epics,
                 roadmap: p.roadmap,
+            }),
+            escalation: item.escalation.map(|e| NeedsYouEscalationDto {
+                corrections: e.corrections,
+                last_correction: e.last_correction,
+            }),
+            parked: item.parked.map(|p| NeedsYouParkedDto { reason: p.reason }),
+            yours: item.yours.map(|y| NeedsYouYoursDto {
+                epic_key: y.epic_key,
+                epic_title: y.epic_title,
             }),
             judged_on: item.judged_on.map(|j| NeedsYouJudgedOnDto {
                 proposal_id: j.proposal_id,

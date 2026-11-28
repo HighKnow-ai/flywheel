@@ -35,6 +35,7 @@ import { GhostCard, specChangeOf } from "./GhostCard";
 import { RoundDock } from "./RoundDock";
 import { StageBar } from "./StageBar";
 import { StoryColumns } from "./StoryColumns";
+import { EpicProposalView, useEpicProposal } from "./EpicProposalView";
 import { Button } from "@/components/Button";
 import { Badge } from "@/components/Badge";
 import { useSettle } from "./ProposalParts";
@@ -61,6 +62,8 @@ export function EpicShapingView({ projectId, projectName, epicId, onBack }: Epic
     queryFn: () => epicShapingSession(epicId),
   });
 
+  const proposalQuery = useEpicProposal(projectId, epicId);
+  const proposal = proposalQuery.data ?? null;
   const data = shapingQuery.data;
   const epic = data?.epic;
   const openStage = data?.stages.find((s) => s.state === "open");
@@ -95,7 +98,9 @@ export function EpicShapingView({ projectId, projectName, epicId, onBack }: Epic
           <p role="alert" className="m-0 text-body text-destructive-text">
             Could not read this Epic: {errorText(shapingQuery.error)}
           </p>
-        ) : !data || !epic ? null : (
+        ) : !data || !epic ? null : proposal ? (
+          <EpicProposalView projectId={projectId} proposal={proposal} />
+        ) : (
           // Stacked (under 1280px) in reading order: the current Round, the Epic it shapes, then the earlier
           // Rounds. From 1280px the Epic card holds the left column and both Round parts the right one.
           // The Stage bar heads both (issue #126): where shaping stands, and the one control that advances it.

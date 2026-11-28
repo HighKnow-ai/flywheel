@@ -11,6 +11,8 @@
  * - a Gated action, a permission request or a question: the permission-request card, as a band across the
  *   item (`RequestInCard`). No keystroke answers it from here: the session feed and the Waiting-on-you queue
  *   own A and D, and one key must never answer two agents;
+ * - an Escalated Story (past its third correction), a Parked Story (set aside for a one-way decision) and one
+ *   that is Yours (a prepare-only Story): Open Story, where the decision or the merge is made;
  * - a Stopped Story: Resume; one whose worktree is missing: Recreate worktree;
  * - a Story In review: Open review, which opens the Story view (the review card lives there);
  * - a judged-on change (issue #163), ranked with Review: its before and after, and Accept, Edit and Reject
@@ -21,7 +23,9 @@
  *   shaping (Continue for a roadmap Round), which starts a fresh session and keeps you where you are.
  *
  * Yellow is Waiting on you only: a card wears the attention edge and tint only while a live session is held on
- * it. A Stopped Story wears the red Stopped pill; every other kind is neutral, told apart by its icon and word.
+ * it, and Autopilot never uses it. A Stopped Story wears the red Stopped pill and an Escalated one the red
+ * Escalated pill; every other kind is neutral, told apart by its icon and word. The word of every kind is the
+ * core's (`item.label`, from its one table of kinds); the icon is the renderer's.
  * Its record (the key and title, with the trailing chevron) opens the Story, the Epic or the Milestone.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -35,6 +39,7 @@ import {
   ChevronRight,
   CircleCheckBig,
   CircleDashed,
+  CircleParking,
   Compass,
   Flag,
   GitMergeConflict,
@@ -43,9 +48,11 @@ import {
   Layers,
   Lightbulb,
   MessageCircleQuestionMark,
+  OctagonAlert,
   RotateCcw,
   Scale,
   ShieldAlert,
+  UserRound,
 } from "lucide-react";
 import {
   answerPermissionRequest,
@@ -98,17 +105,20 @@ export function isWaitingOnYou(item: NeedsYouItemDto): boolean {
   return item.kind === "gated_action" || item.kind === "permission_request" || item.kind === "question";
 }
 
-/** The kind's word and icon (direction.md § Icons, "Needs-you kinds"). */
-const KIND: Record<NeedsYouKind, { word: string; icon: ReactNode }> = {
-  gated_action: { word: "Gated action", icon: <ShieldAlert /> },
-  permission_request: { word: "Permission request", icon: <KeyRound /> },
-  question: { word: "Question", icon: <MessageCircleQuestionMark /> },
-  stopped: { word: "Stopped", icon: <Box /> },
-  review: { word: "Review", icon: <GitPullRequest /> },
-  judged_on: { word: "Judged-on change", icon: <Scale /> },
-  confirm_exit_test: { word: "Confirm exit test", icon: <CircleCheckBig /> },
-  proposals: { word: "Proposals", icon: <Lightbulb /> },
-  shaping_round: { word: "Shaping Round", icon: <CircleDashed /> },
+/** The kind's icon (direction.md § Icons, "Needs-you kinds"). Its word is `item.label`, the core's. */
+const KIND_ICON: Record<NeedsYouKind, ReactNode> = {
+  gated_action: <ShieldAlert />,
+  permission_request: <KeyRound />,
+  question: <MessageCircleQuestionMark />,
+  escalated: <OctagonAlert />,
+  parked: <CircleParking />,
+  stopped: <Box />,
+  review: <GitPullRequest />,
+  judged_on: <Scale />,
+  yours: <UserRound />,
+  confirm_exit_test: <CircleCheckBig />,
+  proposals: <Lightbulb />,
+  shaping_round: <CircleDashed />,
 };
 
 /** "Round 2", or "Roadmap Round 1". */
@@ -126,6 +136,18 @@ export function detailOf(item: NeedsYouItemDto): string | null {
       const doing = item.doingTaskTitle ? ` · was doing “${item.doingTaskTitle}”` : "";
       return `Stopped: ${endingWords(item.endingReason)}${doing}`;
     }
+    case "escalated": {
+      const e = item.escalation;
+      if (!e) return null;
+      const last = e.lastCorrection ? ` · last: ${e.lastCorrection}` : "";
+      return `Corrected ${e.corrections} times: the Story, not its session, is wrong${last}`;
+    }
+    case "parked":
+      return item.parked ? `Needs a one-way decision: ${item.parked.reason}` : null;
+    case "yours":
+      return item.yours
+        ? `Prepare-only in ${item.yours.epicKey} ${item.yours.epicTitle}: Autopilot never merges it`
+        : null;
     case "review":
       return item.conflicts.length > 0
         ? `Merging would conflict in ${item.conflicts.join(", ")}: request a rebase from its review`
@@ -484,12 +506,12 @@ function RecordButton({ projectId, item }: { projectId: string; item: NeedsYouIt
 
 /** The state an item's lead pill names: the attention it is in, or none for a decision about future work. */
 function LeadPill({ item }: { item: NeedsYouItemDto }) {
-  const kind = KIND[item.kind];
+  const icon = KIND_ICON[item.kind];
   const kindWord = (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-meta font-semibold text-muted-foreground [&_svg]:size-[15px] [&_svg]:shrink-0">
-      {kind.icon}
+      {icon}
       <span className="truncate">
-        {item.kind === "stopped" && item.missingWorktree ? "Missing worktree" : kind.word}
+        {item.kind === "stopped" && item.missingWorktree ? "Missing worktree" : item.label}
       </span>
     </span>
   );
@@ -500,6 +522,9 @@ function LeadPill({ item }: { item: NeedsYouItemDto }) {
         {kindWord}
       </>
     );
+  }
+  if (item.kind === "escalated" || item.kind === "parked" || item.kind === "yours") {
+    return <StateBadge state={item.kind} label={item.label} className="h-5.5 text-meta" />;
   }
   if (item.kind === "stopped") {
     return (
@@ -525,8 +550,8 @@ function LeadPill({ item }: { item: NeedsYouItemDto }) {
   if (item.kind === "shaping_round") return <StateBadge state="round_waiting" className="h-5.5 text-meta" />;
   return (
     <Badge variant="outline" className="h-5.5 text-meta">
-      {kind.icon}
-      {item.kind === "judged_on" && item.judgedOn ? judgedOnWord(item.judgedOn) : kind.word}
+      {icon}
+      {item.kind === "judged_on" && item.judgedOn ? judgedOnWord(item.judgedOn) : item.label}
     </Badge>
   );
 }
@@ -734,6 +759,21 @@ function ItemAction({ projectId, item, filled }: { projectId: string; item: Need
         />
       );
     }
+    case "escalated":
+    case "parked":
+    case "yours":
+      if (!record.id) return null;
+      return (
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Open ${record.key ?? ""} ${record.title}`.replace("  ", " ")}
+          onClick={() => openStory(projectId, record.id as string)}
+        >
+          {KIND_ICON[item.kind]}
+          Open Story
+        </Button>
+      );
     case "proposals":
       return <TriageButton projectId={projectId} count={item.proposals?.count ?? 0} />;
     case "shaping_round":

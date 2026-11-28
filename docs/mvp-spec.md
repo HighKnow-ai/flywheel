@@ -440,9 +440,9 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 - **One Story is one unattended `claude -p` session** in its own checkout. An unattended session reports each request through the permission prompt tool. The core allows what a standing rule allows, and any other request parks the Story ([ADR 48](adr/0048-one-session-policy-decides-ask-deny-or-park.md)). Both the Developer's Start and the Dispatcher launch through one interface ([ADR draft 2](autopilot/adr-drafts/2-a-story-launches-from-the-core-attended-or-unattended.md)).
 - **The session cap** is fleet-wide (default 4), with round-robin between projects. Autopilot slows on a rate-limit warning, holds on a rejection until the reset, and starts nothing past 70% of the weekly limit. Resuming after the reset is Autopilot's, not Cyril's.
 - **The Dispatcher** starts the next Ready Story within the cap.
-- **The Batcher** puts green Stories on one branch, behind one pull request and one Merge gate run. A Landing carries 1 to N Stories, and Cyril's Merge is a Landing of one ([ADR draft 3](autopilot/adr-drafts/3-a-landing-carries-one-or-more-stories.md)).
+- **The Batcher** puts green Stories on one branch, behind one pull request and one Merge gate run. A Landing carries 1 to N Stories, and Cyril's Merge is a Landing of one ([ADR 51](adr/0051-a-landing-carries-one-or-more-stories.md)).
 - **On a red Batch**, the Batcher removes the Story the failure traces to, or splits the Batch in half. A removed Story gets a **Correction record**. After 3 corrections the Story escalates.
-- **Autopilot is a pure plan** applied on the cold tick ([ADR draft 4](autopilot/adr-drafts/4-autopilot-is-a-pure-plan-applied-on-the-cold-tick.md)).
+- **Autopilot is a pure plan** applied on the cold tick ([ADR 50](adr/0050-autopilot-is-a-pure-plan-applied-on-the-cold-tick.md)).
 - **Agent review** is a second reviewer agent that reads the diff after the Checks pass. Its verdict goes to the Run ledger.
 
 ### The correction loop and Escalation

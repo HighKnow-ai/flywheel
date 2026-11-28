@@ -33,7 +33,7 @@ macro_rules! judged_on_proposal {
 pub(crate) use judged_on_proposal;
 
 /// The one derivation of a Proposal awaiting triage (docs/mvp-spec.md §5, issue #162), as a literal
-/// SQL predicate over a `proposals` row aliased `p`: pending, filed by a Story session or by the Issue mirror (so in
+/// SQL predicate over a `proposals` row aliased `p`: pending, filed by a Story session, by the Issue mirror or by the learning edge (so in
 /// no shaping Stage), and not a judged-on change (`judged_on_proposal!`, issue #163), which is its own Needs-you
 /// item. The Needs-you Proposals row, the triage drawer and each Epic row's "n Proposals" count this one
 /// set.
@@ -42,7 +42,7 @@ macro_rules! awaits_triage {
         concat!(
             "(p.state = 'pending' AND p.stage_id IS NULL \
             AND (EXISTS (SELECT 1 FROM sessions ps WHERE ps.id = p.session_id AND ps.kind = 'story') \
-                OR (p.session_id IS NULL AND json_extract(p.payload, '$.source') = 'github')) \
+                OR (p.session_id IS NULL AND json_extract(p.payload, '$.source') IN ('github', 'learning_edge'))) \
             AND NOT ",
             crate::query::judged_on_proposal!(),
             ")"
@@ -67,6 +67,7 @@ pub(crate) use can_make_ready;
 pub mod events;
 pub mod fleet;
 pub mod needs_you;
+pub mod needs_you_kinds;
 pub mod permissions;
 pub mod progress;
 pub mod recovery;

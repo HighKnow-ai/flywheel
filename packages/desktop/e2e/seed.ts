@@ -231,3 +231,29 @@ export async function seedMergeGuardsBoard(core: Core): Promise<Board & { storie
   }
   return { ...base, epicId: epic.id, epicKey: epic.key ?? "", stories };
 }
+
+/**
+ * An Epic Proposal waiting for the Developer: Epic "Parse a file with a bad line" in Shaping with three
+ * Stories in Shaping. "Parser" and "Writer" have a Check, "Reporter" has a criterion with no Check.
+ * Shaping handed it over with `epic_proposal_submit`.
+ */
+export async function seedEpicProposalBoard(core: Core): Promise<Board & { stories: Id[] }> {
+  const base = await project(core);
+  const epic = await core.call<Id>("epic_create", {
+    milestoneId: base.milestoneId,
+    title: "Parse a file with a bad line",
+  });
+  const stories: Id[] = [];
+  for (const [title, statement, checkCommand] of [
+    ["Parser", "The parser lives in src/parser.rs", "test -f src/parser.rs"],
+    ["Reporter", "A parse error reads well", null],
+    ["Writer", "The writer keeps the file's order", "true"],
+  ] as const) {
+    const story = await core.call<Id>("story_create", { epicId: epic.id, title });
+    const criterion = await core.call<Id>("criterion_create", { storyId: story.id, statement });
+    if (checkCommand) await core.call("check_set", { criterionId: criterion.id, command: checkCommand });
+    stories.push(story);
+  }
+  await core.call("epic_proposal_submit", { epicId: epic.id });
+  return { ...base, epicId: epic.id, epicKey: epic.key ?? "", stories };
+}

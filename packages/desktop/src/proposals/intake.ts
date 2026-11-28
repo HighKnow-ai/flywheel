@@ -29,3 +29,13 @@ export function intakeOf(p: ProposalDto): IntakeInfo | null {
     },
   };
 }
+
+/**
+ * A Proposal the mirror filed after someone edited a mirrored issue on GitHub: the issue's number, or `null` for
+ * a Proposal filed before the payload carried it. `undefined` when GitHub did not file the Proposal.
+ */
+export function putBackIssueOf(p: ProposalDto): number | null | undefined {
+  const payload = p.payload as { source?: unknown; issue?: unknown; intake?: unknown } | null;
+  if (payload?.source !== "github" || payload.intake !== undefined) return undefined;
+  return typeof payload.issue === "number" ? payload.issue : null;
+}

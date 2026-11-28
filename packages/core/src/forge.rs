@@ -118,6 +118,61 @@ pub struct Request {
     pub merge_commit: Option<String>,
 }
 
+/// What the forge's checks say about an open request: the Merge gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gate {
+    /// Passed, or nothing to wait for.
+    Green,
+    /// At least one check has not finished.
+    Pending,
+    /// A check failed. Names the failing checks.
+    Red(String),
+}
+
+/// What the Merge gate said about a red, as data (`scripts/lib/gate-verdict.sh`, version 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateVerdict {
+    pub class: GateClass,
+    /// The files the failing step's output names, in order of appearance.
+    pub failing_paths: Vec<String>,
+}
+
+/// Whether a commit caused the red. `Unknown` is a verdict that could not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateClass {
+    Code,
+    Infrastructure,
+    Unknown,
+}
+
+/// The text of a `gate-verdict` annotation as a [`GateVerdict`], or `None` when it is not a failed
+/// version 1 verdict.
+pub fn parse_gate_verdict(text: &str) -> Option<GateVerdict> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    if value.get("v")?.as_i64()? != 1 || value.get("result")?.as_str()? != "failed" {
+        return None;
+    }
+    let class = match value.get("class").and_then(|c| c.as_str()) {
+        Some("code") => GateClass::Code,
+        Some("infrastructure") => GateClass::Infrastructure,
+        _ => GateClass::Unknown,
+    };
+    let failing_paths = value
+        .get("failing_paths")
+        .and_then(|p| p.as_array())
+        .map(|paths| {
+            paths
+                .iter()
+                .filter_map(|p| p.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(GateVerdict {
+        class,
+        failing_paths,
+    })
+}
+
 /// A request Flywheel just opened, with the auto-merge step's own result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedRequest {
@@ -407,6 +462,124 @@ impl ForgeCli {
         }))
     }
 
+    /// The Merge gate of the request for `branch`: what its checks say now.
+    pub fn request_gate(
+        &self,
+        forge: Forge,
+        repo: &Path,
+        branch: &str,
+    ) -> Result<Gate, ForgeError> {
+        let args: &[&str] = match forge {
+            Forge::Github => &["pr", "view", branch, "--json", "statusCheckRollup"],
+            Forge::Gitlab => &["mr", "view", branch, "--output", "json"],
+        };
+        let out = self.run_cli(forge, repo, args)?;
+        if !out.status.success() {
+            return Err(ForgeError::Failed(format!(
+                "The {} CLI could not read the checks: {}",
+                forge_name(forge),
+                last_line(&out.stderr)
+            )));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| {
+            ForgeError::Failed(format!(
+                "The {} CLI answered with text that is not JSON.",
+                forge_name(forge)
+            ))
+        })?;
+        Ok(match forge {
+            Forge::Github => github_gate(&value),
+            Forge::Gitlab => gitlab_gate(&value),
+        })
+    }
+
+    /// The verdict the HighKnow gate left on the request's head, or `None` when the forge has none to
+    /// read: a GitLab request, a gate that annotated nothing, or a call that failed.
+    pub fn request_verdict(&self, forge: Forge, repo: &Path, branch: &str) -> Option<GateVerdict> {
+        if forge != Forge::Github {
+            return None;
+        }
+        let json = |args: &[&str]| -> Option<serde_json::Value> {
+            let out = self.run_cli(forge, repo, args).ok()?;
+            out.status
+                .success()
+                .then(|| serde_json::from_slice(&out.stdout).ok())?
+        };
+        let head = json(&["pr", "view", branch, "--json", "headRefOid"])?;
+        let sha = head.get("headRefOid")?.as_str()?.to_string();
+        let runs = json(&[
+            "api",
+            &format!(
+                "repos/{{owner}}/{{repo}}/commits/{sha}/check-runs?check_name=gate&filter=latest"
+            ),
+        ])?;
+        let id = runs.pointer("/check_runs/0/id")?.as_i64()?;
+        let notes = json(&[
+            "api",
+            &format!("repos/{{owner}}/{{repo}}/check-runs/{id}/annotations?per_page=100"),
+        ])?;
+        notes.as_array()?.iter().find_map(|note| {
+            (note.get("title")?.as_str()? == "gate-verdict")
+                .then(|| parse_gate_verdict(note.get("message")?.as_str()?))?
+        })
+    }
+
+    /// Run the request's failed gate jobs again.
+    pub fn rerun_gate(&self, forge: Forge, repo: &Path, branch: &str) -> Result<(), ForgeError> {
+        if forge != Forge::Github {
+            return Err(ForgeError::Failed(
+                "Only GitHub runs a gate again from here.".to_string(),
+            ));
+        }
+        let listed = self.run_cli(
+            forge,
+            repo,
+            &[
+                "run",
+                "list",
+                "--branch",
+                branch,
+                "--workflow",
+                "gate.yml",
+                "--limit",
+                "1",
+                "--json",
+                "databaseId",
+            ],
+        )?;
+        let id = serde_json::from_slice::<serde_json::Value>(&listed.stdout)
+            .ok()
+            .and_then(|v| v.pointer("/0/databaseId").and_then(|i| i.as_i64()))
+            .ok_or_else(|| ForgeError::Failed(format!("No gate run of {branch} was found.")))?;
+        let out = self.run_cli(forge, repo, &["run", "rerun", &id.to_string(), "--failed"])?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(ForgeError::Failed(format!(
+                "The gate could not run again: {}",
+                last_line(&out.stderr)
+            )))
+        }
+    }
+
+    /// Close the request for `branch` without merging it.
+    pub fn close_request(&self, forge: Forge, repo: &Path, branch: &str) -> Result<(), ForgeError> {
+        let args: &[&str] = match forge {
+            Forge::Github => &["pr", "close", branch],
+            Forge::Gitlab => &["mr", "close", branch],
+        };
+        let out = self.run_cli(forge, repo, args)?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(ForgeError::Failed(format!(
+                "The {} could not be closed: {}",
+                forge.request_word(),
+                last_line(&out.stderr)
+            )))
+        }
+    }
+
     /// Open a request from `branch` into `base` and turn auto-merge on with `method`
     /// (`squash`, `merge` or `rebase`). An open request for the branch is reused, so a second Merge
     /// after a failed step does not open a second one.
@@ -507,6 +680,65 @@ impl ForgeCli {
             url,
             auto_merge_problem,
         })
+    }
+}
+
+/// `gh pr view --json statusCheckRollup`: check runs carry `status` and `conclusion`, commit
+/// statuses carry `state`.
+fn github_gate(value: &serde_json::Value) -> Gate {
+    let empty = Vec::new();
+    let rollup = value
+        .get("statusCheckRollup")
+        .and_then(|r| r.as_array())
+        .unwrap_or(&empty);
+    let text = |entry: &serde_json::Value, key: &str| {
+        entry
+            .get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+    };
+    let failed: Vec<String> = rollup
+        .iter()
+        .filter(|e| {
+            matches!(
+                text(e, "conclusion").as_str(),
+                "FAILURE" | "TIMED_OUT" | "CANCELLED" | "STARTUP_FAILURE" | "ACTION_REQUIRED"
+            ) || matches!(text(e, "state").as_str(), "FAILURE" | "ERROR")
+        })
+        .map(|e| {
+            e.get("name")
+                .or_else(|| e.get("context"))
+                .and_then(|n| n.as_str())
+                .unwrap_or("a check")
+                .to_string()
+        })
+        .collect();
+    if !failed.is_empty() {
+        return Gate::Red(format!("failed: {}", failed.join(", ")));
+    }
+    let unfinished = rollup.iter().any(|e| {
+        let status = text(e, "status");
+        (!status.is_empty() && status != "COMPLETED") || text(e, "state") == "PENDING"
+    });
+    if unfinished {
+        Gate::Pending
+    } else {
+        Gate::Green
+    }
+}
+
+/// `glab mr view --output json`: the head pipeline's `status`.
+fn gitlab_gate(value: &serde_json::Value) -> Gate {
+    let status = value
+        .pointer("/head_pipeline/status")
+        .or_else(|| value.pointer("/pipeline/status"))
+        .and_then(|s| s.as_str())
+        .unwrap_or_default();
+    match status {
+        "failed" | "canceled" => Gate::Red(format!("the pipeline {status}")),
+        "" | "success" | "skipped" => Gate::Green,
+        _ => Gate::Pending,
     }
 }
 

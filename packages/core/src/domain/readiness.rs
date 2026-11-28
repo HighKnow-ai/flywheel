@@ -1,5 +1,5 @@
 //! Readiness: may this Story land? One answer for the Developer's Merge and, later, for the Batcher
-//! (ADR draft 3). It writes nothing and merges nothing.
+//! (ADR 51). It writes nothing and merges nothing.
 
 use std::path::Path;
 

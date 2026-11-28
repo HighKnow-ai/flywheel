@@ -272,7 +272,8 @@ fn file_edit(
     let actor = system_actor(conn)?.id;
     let tx = conn.unchecked_transaction()?;
     let mut filed = 0;
-    for filing in filings(kind, drift, have) {
+    for mut filing in filings(kind, drift, have) {
+        filing.payload["issue"] = json!(number);
         let repeated: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM proposals WHERE target_id = ?1 AND state = 'pending' \
              AND verb = ?2 AND payload = ?3)",
@@ -462,6 +463,12 @@ pub(crate) fn poll_project(
     let mut filed_any = false;
     let settings = crate::domain::issue_mirror::read_settings(conn, project_id)?;
     for issue in &issues {
+        crate::domain::story_blockers::note_issue_state(
+            conn,
+            project_id,
+            issue.number,
+            issue.closed,
+        )?;
         let Some((kind, record_id, epic_id)) = record_of(conn, project_id, issue.number)? else {
             match intake::take_in(conn, project_id, target, &settings, issue) {
                 Ok(changed) => filed_any |= changed,

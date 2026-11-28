@@ -222,6 +222,46 @@ pub fn park_story(
     let reason = request_reason(tool_name, input_payload, destructive_category);
     let tx = conn.transaction()?;
     let (story_id, project_id, _) = crate::domain::session::story_session(&tx, session_id)?;
+    write_parked(&tx, &story_id, &project_id, &reason, Some(session_id))?;
+    tx.commit().context("failed to commit park_story")?;
+    Ok(Parked {
+        story_id,
+        project_id,
+        reason,
+    })
+}
+
+/// Park `story_id` because Autopilot's launch of it failed, with the launch error as the reason.
+/// Autopilot's own record: the plan then skips the Story until the Developer acts. A Story already
+/// Parked keeps its first reason. Returns whether this call parked it.
+pub fn park_story_for_failed_launch(
+    conn: &mut Connection,
+    story_id: &str,
+    error: &str,
+) -> anyhow::Result<bool> {
+    let tx = conn.transaction()?;
+    if parked_reason(&tx, story_id)?.is_some() {
+        return Ok(false);
+    }
+    let project_id: String = tx.query_row(
+        "SELECT project_id FROM stories WHERE id = ?1",
+        params![story_id],
+        |r| r.get(0),
+    )?;
+    let reason = format!("Autopilot could not start it: {error}");
+    write_parked(&tx, story_id, &project_id, &reason, None)?;
+    tx.commit()
+        .context("failed to commit park_story_for_failed_launch")?;
+    Ok(true)
+}
+
+fn write_parked(
+    tx: &Transaction,
+    story_id: &str,
+    project_id: &str,
+    reason: &str,
+    session_id: Option<&str>,
+) -> anyhow::Result<()> {
     let epic_id: String = tx.query_row(
         "SELECT epic_id FROM stories WHERE id = ?1",
         params![story_id],
@@ -234,12 +274,12 @@ pub fn park_story(
     )
     .context("failed to park the Story")?;
     record_event(
-        &tx,
-        &project_id,
+        tx,
+        project_id,
         "story",
-        &story_id,
+        story_id,
         EventScope {
-            story_id: Some(&story_id),
+            story_id: Some(story_id),
             epic_id: Some(&epic_id),
         },
         crate::domain::authority::AUTOPILOT_ACTOR_ID,
@@ -251,12 +291,7 @@ pub fn park_story(
         }),
         &at,
     )?;
-    tx.commit().context("failed to commit park_story")?;
-    Ok(Parked {
-        story_id,
-        project_id,
-        reason,
-    })
+    Ok(())
 }
 
 /// Whether the policy parked `session_id`'s Story: the session ended because of it.

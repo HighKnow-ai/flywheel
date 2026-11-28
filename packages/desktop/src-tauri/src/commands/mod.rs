@@ -14,6 +14,7 @@ pub mod criterion;
 #[cfg(debug_assertions)]
 pub mod dev_environment;
 pub mod epic;
+pub mod epic_proposal;
 pub mod events;
 pub mod fleet;
 pub mod git_identity;
@@ -21,6 +22,7 @@ pub mod git_truth;
 pub mod handoff;
 pub mod landing;
 pub mod menu;
+pub mod mirror;
 pub mod needs_you;
 pub mod project;
 pub mod proposal;
@@ -32,6 +34,7 @@ pub mod settings;
 pub mod shaping;
 pub mod steer;
 pub mod story;
+pub mod story_blockers;
 pub mod task;
 pub mod worktree_open;
 
