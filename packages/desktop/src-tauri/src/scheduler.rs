@@ -116,6 +116,18 @@ fn run_autopilot_tick(app: &AppHandle) {
         jiff::Timestamp::now(),
     );
     crate::commands::emit_notices(app, notices);
+    let shaping = flywheel_core::autopilot::shaping_run::shaping_tick(&state.db, |epic_id| {
+        crate::commands::shaping::shape_epic_unattended(
+            &state.db,
+            epic_id,
+            flywheel_core::login_path::claude_bin,
+            |repo_path, request| {
+                crate::commands::session::send_gated_spawn(&state, repo_path, request)
+            },
+        )
+        .map(|_| ())
+    });
+    crate::commands::emit_notices(app, shaping);
 }
 
 /// The retro pass (decision 2103), on the cold tier's cadence: a project is due a pass once a week and

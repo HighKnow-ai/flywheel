@@ -290,6 +290,10 @@ export const SHAPING_TOOL_DEFINITIONS = [
               grounding: { type: "string", minLength: 1, description: "What you read that raised the question." },
               recommended_answer: { type: "string", minLength: 1, description: "Your answer, as the developer would give it." },
               because: { type: "string", minLength: 1, description: "One line: why you recommend it." },
+              one_way: {
+                type: "boolean",
+                description: "True when the answer cannot be undone cheaply once the Epic is accepted (a public interface or wire format, a data migration or deletion, a dependency or licence choice, a security boundary, an owner-guarded document). When nobody is at the screen, Autopilot answers every other question with your recommendation and lists it as an assumption; it never answers a one_way question. Default false.",
+              },
               kind: {
                 type: "string",
                 enum: ["question", "adr"],

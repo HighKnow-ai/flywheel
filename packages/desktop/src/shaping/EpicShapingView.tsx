@@ -35,6 +35,7 @@ import { GhostCard, specChangeOf } from "./GhostCard";
 import { RoundDock } from "./RoundDock";
 import { StageBar } from "./StageBar";
 import { StoryColumns } from "./StoryColumns";
+import { HandToAutopilot } from "./HandToAutopilot";
 import { EpicProposalView, useEpicProposal } from "./EpicProposalView";
 import { Button } from "@/components/Button";
 import { Badge } from "@/components/Badge";
@@ -91,7 +92,16 @@ export function EpicShapingView({ projectId, projectName, epicId, onBack }: Epic
           { label: projectName, onSelect: () => setCurrentProjectId(projectId) },
           { label: epic ? `${epic.key} ${epic.title}` : "Epic" },
         ]}
-        actions={epic ? <EpicShapingControl projectId={projectId} epic={epic} place="epic" /> : null}
+        actions={
+          epic ? (
+            <>
+              {openStage && openStage.kind !== "challenge_spec" && !proposal && (
+                <HandToAutopilot projectId={projectId} epicId={epic.id} />
+              )}
+              <EpicShapingControl projectId={projectId} epic={epic} place="epic" />
+            </>
+          ) : null
+        }
       />
       <SurfaceBody>
         {shapingQuery.isError ? (

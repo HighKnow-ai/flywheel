@@ -5,7 +5,8 @@
  * Autopilot does on acceptance.
  *
  * Lane and spend exceptions arrive with unattended Shaping (#2117): each is one more reason the core
- * returns, drawn by `reasonText` and settled on its own card.
+ * returns, drawn by `reasonText` and settled on its own card. The assumptions Shaping made come after
+ * the actions.
  */
 import { useState } from "react";
 import { Textarea, cn } from "@highknow/design";
@@ -21,6 +22,7 @@ import {
 } from "../adapters/tauri";
 import { errorText } from "../board/StoryControls";
 import { Button } from "@/components/Button";
+import { Assumptions } from "./EpicProposalAssumptions";
 import { ExceptionCard, StoryTable, WaveGraph } from "./EpicProposalParts";
 
 export function epicProposalKey(projectId: string, epicId: string) {
@@ -140,6 +142,8 @@ export function EpicProposalView({ projectId, proposal }: { projectId: string; p
           </div>
         )}
       </section>
+
+      <Assumptions assumptions={proposal.assumptions} />
 
       <section className="grid gap-2">
         <h3 className="m-0 text-section">All Stories</h3>

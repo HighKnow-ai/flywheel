@@ -11,15 +11,16 @@ Under Autopilot, the Developer accepts one Epic Proposal, and the Epic's Stories
 ## Decision
 
 - **One Authority module in the core decides every act** (`domain/authority.rs`). It names each act: Start, Resume, Accept criterion, Request changes, Take correction, Merge, Make Ready, Drop, Close Stage, Confirm exit test, Decide Proposal, Grant and Shape (every other act of the Developer's). `may(conn, principal, act, record)` answers Allowed, or Refused with a reason. `require` is `may` for an actor id, as an error.
-- **There are two principals:** the Developer, and Autopilot acting under a grant. An agent, the system actor and an unknown id are no principal and are refused every act.
+- **There are two principals:** the Developer, and Autopilot acting under a grant (and, in a hand-over, under ADR 0055). An agent, the system actor and an unknown id are no principal and are refused every act.
 - **A grant is written when the Developer accepts an Epic** (`grant_epic`). It covers that Epic's Stories, for five acts:
   - Start, and Resume;
   - Accept criterion, only on a passing, not stale Check in the run of record (`check::current_result`);
   - Take correction (In review back to Running);
   - Merge through the Merge gate, except for a prepare-only Story (`stories.prepare_only`).
 - **A grant never covers** a Gated action, a decision on a Proposal, Close Stage, Make Ready, Confirm exit test, Drop, withdrawing an acceptance, or the merge of a prepare-only Story.
+  ADR 0055 lets Autopilot take Decide Proposal and Close Stage in the scope of an Epic handed over for Shaping. That is a hand-over, not a grant.
 - **Withdraw revokes the grant** (`withdraw_grant`). Work already running finishes, and nothing new starts. An Epic holds at most one live grant.
-- **Autopilot is its own actor** (a system actor row, never the Developer's). Every event it writes carries `grant_id` in its payload, so each unattended act traces back to the Developer's one decision.
+- **Autopilot is its own actor** (a system actor row, never the Developer's). Every event it writes carries `grant_id` in its payload, so each unattended act traces back to the Developer's one decision. The acts ADR 0055 allows in a hand-over carry no `grant_id`, and trace back to the hand-over event.
 - **Pause is a project switch, not a grant.** The Autopilot tick reads it.
 - Every `assert_human_actor` call, `is_human_transition` and the `refuse_bare_*` guards are replaced by a call to Authority. The Developer's behaviour is unchanged.
 

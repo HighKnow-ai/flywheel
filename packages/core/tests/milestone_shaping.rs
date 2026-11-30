@@ -96,6 +96,7 @@ impl Fixture {
                     grounding: "docs/mvp-spec.md".into(),
                     recommended_answer: "Yes".into(),
                     because: "It is observable".into(),
+                    one_way: false,
                     adr: None,
                 })
                 .collect(),

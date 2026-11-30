@@ -66,6 +66,7 @@ fn migration_source_list() -> Vec<&'static str> {
         include_str!("migrations/0038_conventions.sql"),
         include_str!("migrations/0039_retro_pass.sql"),
         include_str!("migrations/0040_lane_read_marker.sql"),
+        include_str!("migrations/0041_shaping_assumptions.sql"),
     ]
 }
 

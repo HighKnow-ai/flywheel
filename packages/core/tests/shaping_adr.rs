@@ -66,6 +66,7 @@ fn plain(n: usize) -> NewQuestion {
         grounding: format!("Read docs/spec.md §{n}"),
         recommended_answer: format!("Yes, thing {n}"),
         because: format!("Thing {n} is in scope"),
+        one_way: false,
         adr: None,
     }
 }
@@ -77,6 +78,7 @@ fn adr_question(recommended: &str) -> NewQuestion {
         grounding: "Read docs/adr/0002".into(),
         recommended_answer: recommended.into(),
         because: "It settles where every answer lives".into(),
+        one_way: false,
         adr: Some(draft()),
     }
 }

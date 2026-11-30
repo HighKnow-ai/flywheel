@@ -785,10 +785,37 @@ pub(crate) fn shape_milestone(
     )
 }
 
+/// Start an unattended session on an Epic the Developer handed to Autopilot (ADR 55): the session is
+/// Autopilot's, and Autopilot's tick calls this.
+pub(crate) fn shape_epic_unattended(
+    db: &std::sync::Mutex<Connection>,
+    epic_id: &str,
+    find_claude: impl FnOnce() -> Result<std::path::PathBuf, String>,
+    send: impl FnOnce(&str, &serde_json::Value) -> Result<(), String>,
+) -> Result<String, String> {
+    shape_subject_as(
+        db,
+        &ShapingSubject::Epic(epic_id.to_string()),
+        true,
+        find_claude,
+        send,
+    )
+}
+
 /// Start a shaping session on `subject`: [`shape_epic`]'s and [`shape_milestone`]'s shared body.
 fn shape_subject(
     db: &std::sync::Mutex<Connection>,
     subject: &ShapingSubject,
+    find_claude: impl FnOnce() -> Result<std::path::PathBuf, String>,
+    send: impl FnOnce(&str, &serde_json::Value) -> Result<(), String>,
+) -> Result<String, String> {
+    shape_subject_as(db, subject, false, find_claude, send)
+}
+
+fn shape_subject_as(
+    db: &std::sync::Mutex<Connection>,
+    subject: &ShapingSubject,
+    unattended: bool,
     find_claude: impl FnOnce() -> Result<std::path::PathBuf, String>,
     send: impl FnOnce(&str, &serde_json::Value) -> Result<(), String>,
 ) -> Result<String, String> {
@@ -819,12 +846,17 @@ fn shape_subject(
         crate::sidecar::resolved_env_for_run(&conn, &project_id).map_err(|e| e.to_string())?;
 
     let kind = SessionKind::Shaping;
-    let session = flywheel_core::domain::session::start_shaping_session(
-        &mut conn,
-        subject,
-        kind.launch_policy().permission_mode,
-        &human,
-    )
+    let session = match (unattended, subject) {
+        (true, ShapingSubject::Epic(epic_id)) => {
+            flywheel_core::domain::unattended_shaping::begin_session(&mut conn, epic_id)
+        }
+        _ => flywheel_core::domain::session::start_shaping_session(
+            &mut conn,
+            subject,
+            kind.launch_policy().permission_mode,
+            &human,
+        ),
+    }
     .map_err(|e| e.to_string())?;
     let prompt = match flywheel_core::shaping_packet::build_shaping_packet(&conn, subject) {
         Ok(prompt) => prompt,

@@ -1377,6 +1377,17 @@ export interface ProposalStoryDto {
   spend: { lineUsd: number | null; capUsd: number | null };
 }
 
+/** A two-way question unattended Shaping answered with its recommendation. */
+export interface AssumptionDto {
+  questionId: string;
+  round: number;
+  number: number;
+  title: string;
+  question: string;
+  answer: string;
+  because: string;
+}
+
 /** The Epic Proposal read model (`epic_proposal_get`): the verdict numbers, the exception cards first, every
  * Story in Epic order, and the waves as lists of Story ids. */
 export interface EpicProposalDto {
@@ -1393,11 +1404,18 @@ export interface EpicProposalDto {
   exceptions: ProposalStoryDto[];
   stories: ProposalStoryDto[];
   waves: string[][];
+  /** Every two-way question Shaping answered itself, for the Developer to read before Accept. */
+  assumptions: AssumptionDto[];
   firstStartKey: string | null;
 }
 
 export async function epicProposalGet(epicId: string): Promise<EpicProposalDto | null> {
   return invokeCommand<EpicProposalDto | null>("epic_proposal_get", { epicId });
+}
+
+/** The Developer hands Stages 2 and 3 of the Epic to Autopilot, which shapes it unattended. */
+export async function epicHandToAutopilot(epicId: string): Promise<void> {
+  return invokeCommand<void>("epic_hand_to_autopilot", { epicId });
 }
 
 /** Shaping hands the Epic to the Developer. */

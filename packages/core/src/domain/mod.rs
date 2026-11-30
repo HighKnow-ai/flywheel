@@ -77,6 +77,7 @@ pub mod story_proposal_tool;
 pub mod story_spend;
 pub mod task;
 pub mod task_tool;
+pub mod unattended_shaping;
 pub mod worktree;
 
 /// Where an event belongs, so a record's timeline is one indexed read: the Story and Epic it

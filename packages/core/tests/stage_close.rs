@@ -89,6 +89,7 @@ impl Fixture {
                     grounding: "Read the spec".into(),
                     recommended_answer: "Yes".into(),
                     because: "It is in scope".into(),
+                    one_way: false,
                     adr: None,
                 })
                 .collect(),
@@ -603,6 +604,7 @@ fn an_unanswered_adr_question_keeps_the_stage_open() {
         grounding: "Read the spec".into(),
         recommended_answer: "Yes".into(),
         because: "One user in the MVP".into(),
+        one_way: false,
         adr: None,
     };
     let adr = NewQuestion {
@@ -611,6 +613,7 @@ fn an_unanswered_adr_question_keeps_the_stage_open() {
         grounding: "Read docs/adr/0002".into(),
         recommended_answer: "Yes".into(),
         because: "It settles where every answer lives".into(),
+        one_way: false,
         adr: Some(AdrDraft {
             path: "docs/adr/0005-board-is-the-shaping-store.md".into(),
             text: "# The board is the shaping store\n".into(),

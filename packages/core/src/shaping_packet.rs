@@ -267,8 +267,36 @@ pub fn build_epic_shaping_packet(conn: &Connection, epic_id: &str) -> anyhow::Re
         None => CLOSING_FIRST_ROUND.to_string(),
     };
     out.push_str(&closing.replace("{stage}", stage_kind.label()));
+    if crate::domain::unattended_shaping::is_handed_over(conn, &epic.id)? {
+        section(&mut out, "Unattended Shaping");
+        out.push_str(UNATTENDED_INSTRUCTIONS);
+        let note: Option<String> = conn.query_row(
+            "SELECT proposal_note FROM epics WHERE id = ?1",
+            params![epic.id],
+            |r| r.get(0),
+        )?;
+        if let Some(note) = non_blank(&note) {
+            writeln!(out, "\nThe developer sent the Epic Proposal back with this note; change what it asks:\n\n{note}")?;
+        }
+    }
     Ok(out)
 }
+
+/// What a session of an Epic handed to Autopilot is told (ADR 55).
+const UNATTENDED_INSTRUCTIONS: &str = "\
+Nobody is at the screen. Autopilot answers each two-way question of a Round with your recommended answer at once, \
+lists it as an assumption on the Epic Proposal, and accepts every Proposal you file the moment you file it. \
+Recommend the answer you would defend, with its reason.
+
+A question is one-way when its answer cannot be undone cheaply once the Epic is accepted: a public interface or wire \
+format, a data migration or deletion, a dependency or licence choice, a security boundary, or an owner-guarded \
+document. Mark it `one_way: true`. Autopilot never answers a one-way question: it waits for the developer, and this \
+call is held until they answer. An ADR offer is always one-way.
+
+Finish the Stage, then end your session: Autopilot closes Stage 2 itself and starts the next session. In the last \
+Stage, write a criterion for every Story, each with a Check command that proves it. The developer decides the \
+whole Epic once, on the Epic Proposal.
+";
 
 fn answered_count(round: &Round) -> usize {
     round

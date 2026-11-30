@@ -64,6 +64,7 @@ macro_rules! command_roster {
             commands::roadmap_round::milestone_confirm_done,
             commands::epic_proposal::epic_proposal_get,
             commands::epic_proposal::epic_proposals_waiting,
+            commands::epic_proposal::epic_hand_to_autopilot,
             commands::epic_proposal::epic_proposal_submit,
             commands::epic_proposal::epic_proposal_accept,
             commands::epic_proposal::epic_proposal_send_back,

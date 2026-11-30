@@ -240,12 +240,16 @@ fn write_acceptance(
 ) -> anyhow::Result<()> {
     let now = now();
     let tx = conn.transaction()?;
-    let act = if accept {
-        Act::AcceptCriterion
+    if accept {
+        require(
+            &tx,
+            actor_id,
+            Act::AcceptCriterion,
+            Record::Criterion(criterion_id),
+        )?;
     } else {
-        Act::Shape
-    };
-    require(&tx, actor_id, act, Record::Criterion(criterion_id))?;
+        require(&tx, actor_id, Act::Shape, Record::None)?;
+    }
     let (story_id, epic_id, project_id) = criterion_scope(&tx, criterion_id)?;
     if accept {
         tx.execute(

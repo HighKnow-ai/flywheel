@@ -129,7 +129,7 @@ pub(crate) fn set_check_in_tx(
     let timeout_secs = timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS);
     anyhow::ensure!(timeout_secs > 0, "a Check's timeout must be positive");
     let now = now();
-    require(tx, actor_id, Act::Shape, Record::None)?;
+    require(tx, actor_id, Act::Shape, Record::Criterion(criterion_id))?;
     let (story_id, epic_id, project_id): (String, String, String) = tx
         .query_row(
             "SELECT c.story_id, s.epic_id, s.project_id FROM acceptance_criteria c

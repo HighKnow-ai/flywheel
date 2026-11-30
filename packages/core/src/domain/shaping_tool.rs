@@ -237,6 +237,7 @@ impl ShapingToolCall {
                             recommended_answer: string_field(q, "recommended_answer", &at)?,
                             because: string_field(q, "because", &at)?,
                             adr,
+                            one_way: q.get("one_way").and_then(Value::as_bool).unwrap_or(false),
                         })
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
@@ -849,6 +850,16 @@ pub fn apply_shaping_tool_call(
     if is_roadmap_session(conn, session_id)? {
         return apply_roadmap_call(conn, session_id, request_id, call);
     }
+    let outcome = apply_epic_call(conn, session_id, request_id, call)?;
+    crate::domain::unattended_shaping::settle_call(conn, session_id, outcome)
+}
+
+fn apply_epic_call(
+    conn: &mut Connection,
+    session_id: &str,
+    request_id: &str,
+    call: &ShapingToolCall,
+) -> anyhow::Result<ShapingToolOutcome> {
     match call {
         ShapingToolCall::RoundPost(round) => {
             let posted = post_round(conn, session_id, Some(request_id), round)?;

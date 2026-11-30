@@ -68,6 +68,7 @@ function proposal(extra: Partial<EpicProposalDto> = {}): EpicProposalDto {
     exceptions: [prepareOnly, noCheck],
     stories: [clean, noCheck, prepareOnly, dependent],
     waves: [[clean.id, noCheck.id, prepareOnly.id], [dependent.id]],
+    assumptions: [],
     firstStartKey: "FLY-2",
     ...extra,
   };
@@ -90,6 +91,46 @@ beforeEach(() => {
 });
 
 describe("the Epic Proposal view", () => {
+  it("lists each assumption Shaping made, with its answer and reason, before the Stories", () => {
+    renderView(
+      proposal({
+        assumptions: [
+          {
+            questionId: "q1",
+            round: 1,
+            number: 1,
+            title: "One Story or two",
+            question: "Should the feed row and its verb be one Story?",
+            answer: "Two Stories",
+            because: "each ships alone",
+          },
+          {
+            questionId: "q2",
+            round: 1,
+            number: 2,
+            title: "Order of the Stories",
+            question: "Which Story runs first?",
+            answer: "The feed row",
+            because: "the verb reads it",
+          },
+        ],
+      }),
+    );
+    const section = screen.getByRole("region", { name: "Assumptions" });
+    expect(within(section).getByRole("heading")).toHaveTextContent("2 assumptions Shaping made");
+    const items = within(section).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("One Story or two");
+    expect(items[0]).toHaveTextContent("Assumed: Two Stories");
+    expect(items[0]).toHaveTextContent("Because each ships alone");
+    expect(section.compareDocumentPosition(screen.getByRole("table")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows no assumptions section when Shaping assumed nothing", () => {
+    renderView();
+    expect(screen.queryByRole("region", { name: "Assumptions" })).toBeNull();
+  });
+
   it("shows each Story's spend line and cap in the table, and says so when a Story has no cap", () => {
     const capped = story("FLY-6", { spend: { lineUsd: 2, capUsd: 8 } });
     const noLine = story("FLY-7", { spend: { lineUsd: null, capUsd: 3.5 } });

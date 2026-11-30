@@ -61,6 +61,7 @@ fn question(n: usize) -> NewQuestion {
         grounding: format!("Read docs/spec.md §{n}"),
         recommended_answer: format!("Yes, thing {n}"),
         because: format!("Thing {n} is in scope"),
+        one_way: false,
         adr: None,
     }
 }

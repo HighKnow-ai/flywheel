@@ -41,6 +41,7 @@ const ROSTER: &[&str] = &[
     "epic::epic_list",
     "epic::epic_set_state",
     "epic::epic_update",
+    "epic_proposal::epic_hand_to_autopilot",
     "epic_proposal::epic_proposal_accept",
     "epic_proposal::epic_proposal_choose",
     "epic_proposal::epic_proposal_get",

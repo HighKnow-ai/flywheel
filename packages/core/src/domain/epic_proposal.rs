@@ -25,6 +25,7 @@ use crate::domain::session_policy::parked_reason;
 use crate::domain::shape_check::{shape_check, shape_input_for_story, ShapeCheck, ShapeRefusal};
 use crate::domain::story::{set_story_state_in_tx, stories_in_epic, StoryState};
 use crate::domain::story_spend::{approve_caps_in_tx, story_spend};
+use crate::domain::unattended_shaping::{assumptions_for_epic, Assumption};
 use crate::domain::{now, record_event, EventScope};
 
 /// What the Developer chose on a Story's exception card.
@@ -169,6 +170,9 @@ pub struct EpicProposalView {
     pub stories: Vec<ProposalStory>,
     /// Story ids by wave: `waves[0]` is wave 1.
     pub waves: Vec<Vec<String>>,
+    /// The two-way questions unattended Shaping answered with its recommendation. The Developer sees
+    /// each one before Accept.
+    pub assumptions: Vec<Assumption>,
     /// The key of the Story the Accept label names ("Accept: start FLY-21 now"): the first wave-1
     /// Story Autopilot takes.
     pub first_start_key: Option<String>,
@@ -407,6 +411,7 @@ pub fn epic_proposal(conn: &Connection, epic_id: &str) -> anyhow::Result<Option<
         exceptions,
         stories,
         waves,
+        assumptions: assumptions_for_epic(conn, epic_id)?,
         first_start_key,
     }))
 }
@@ -484,7 +489,7 @@ pub fn submit_epic_proposal(
     epic_id: &str,
 ) -> anyhow::Result<()> {
     let tx = conn.transaction()?;
-    require(&tx, actor_id, Act::Shape, Record::None)?;
+    require(&tx, actor_id, Act::Shape, Record::Epic(epic_id))?;
     submit_in_tx(&tx, actor_id, epic_id)?;
     tx.commit()
         .context("failed to commit submit_epic_proposal")?;

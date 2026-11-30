@@ -810,7 +810,12 @@ pub(crate) fn decide_in_tx(
     decision: Decision,
     now: &str,
 ) -> anyhow::Result<Applied> {
-    require(tx, actor_id, Act::DecideProposal, Record::None)?;
+    require(
+        tx,
+        actor_id,
+        Act::DecideProposal,
+        Record::Proposal(proposal_id),
+    )?;
     let mut p = get_proposal(tx, proposal_id)?
         .with_context(|| format!("Proposal {proposal_id:?} not found"))?;
     anyhow::ensure!(

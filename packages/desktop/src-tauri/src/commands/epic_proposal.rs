@@ -29,6 +29,24 @@ pub fn epic_proposals_waiting(
     proposal::waiting_epic_proposals(&conn).map_err(|e| format!("{e:#}"))
 }
 
+/// The Developer hands Stages 2 and 3 of the Epic to Autopilot (ADR 55). Autopilot's tick then shapes it.
+#[tauri::command]
+pub fn epic_hand_to_autopilot(
+    state: State<AppState>,
+    app: AppHandle,
+    epic_id: String,
+) -> Result<(), String> {
+    let mut conn = state.db.lock().map_err(|e| e.to_string())?;
+    let actor_id =
+        flywheel_core::domain::actor::local_human_actor_id(&conn).map_err(|e| e.to_string())?;
+    flywheel_core::domain::unattended_shaping::hand_over(&mut conn, &actor_id, &epic_id)
+        .map_err(|e| format!("{e:#}"))?;
+    let project_id = super::project_of(&conn, "epics", &epic_id);
+    drop(conn);
+    emit_change(&app, project_id.as_deref(), "epic", Some(&epic_id));
+    Ok(())
+}
+
 /// Shaping hands the Epic to the Developer.
 #[tauri::command]
 pub fn epic_proposal_submit(

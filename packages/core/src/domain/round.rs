@@ -60,6 +60,9 @@ pub struct NewQuestion {
     /// `Some` for an ADR question (issue #129): the draft offered and its bar lines. Its
     /// recommended answer is Yes or No.
     pub adr: Option<AdrDraft>,
+    /// The answer cannot be undone cheaply once the Epic is accepted. Unattended Shaping never answers
+    /// such a question: it waits for the Developer.
+    pub one_way: bool,
 }
 
 /// A Round as an agent posts it: its one-paragraph note and its numbered questions, in order.
@@ -165,6 +168,7 @@ pub struct RoundQuestion {
     pub adr: Option<AdrDraft>,
     /// The accepted ADR Proposal its "Yes" filed.
     pub adr_proposal_id: Option<String>,
+    pub one_way: bool,
 }
 
 /// One `rounds` row with its questions, in order.
@@ -223,6 +227,7 @@ fn question_from_row(row: &rusqlite::Row) -> rusqlite::Result<RoundQuestion> {
         answered_at: row.get(10)?,
         adr: adr_from_row(row, 11)?,
         adr_proposal_id: row.get(18)?,
+        one_way: row.get(19)?,
     })
 }
 
@@ -251,7 +256,7 @@ fn questions_of(conn: &Connection, round_id: &str) -> anyhow::Result<Vec<RoundQu
     let mut stmt = conn.prepare(
         &format!(
             "SELECT id, number, title, question, grounding, recommended_answer, because, answer, answered_with,
-                    answered_by, answered_at, {ADR_COLUMNS}, adr_proposal_id
+                    answered_by, answered_at, {ADR_COLUMNS}, adr_proposal_id, one_way
              FROM round_questions WHERE round_id = ?1 ORDER BY number"
         ),
     )?;
@@ -427,8 +432,8 @@ pub fn post_round(
         tx.execute(
             &format!(
                 "INSERT INTO round_questions (id, round_id, number, title, question, grounding, recommended_answer, because,
-                     {ADR_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)"
+                     {ADR_COLUMNS}, one_way)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
             ),
             params![
                 new_id(),
@@ -446,6 +451,7 @@ pub fn post_round(
                 adr.as_ref().map(|a| &a.surprising),
                 adr.as_ref().map(|a| &a.losing_alternative),
                 adr.as_ref().and_then(|a| a.relates_to.as_ref()),
+                q.one_way,
             ],
         )
         .context("failed to insert a Round question")?;
@@ -920,4 +926,31 @@ pub fn accept_all_recommended(
         project_id,
         release,
     })
+}
+
+/// Answer every open two-way question of `round_id` (not an ADR question, not marked `one_way`) with
+/// its recommendation, inside the caller's transaction, and close the Round once nothing is left
+/// open. Returns the questions answered and the held call the last answer released.
+pub(crate) fn answer_two_way_in_tx(
+    tx: &Transaction,
+    actor_id: &str,
+    round_id: &str,
+    at: &str,
+) -> anyhow::Result<(Vec<String>, Option<RoundRelease>)> {
+    let ids: Vec<String> = {
+        let mut stmt = tx.prepare(
+            "SELECT id FROM round_questions
+             WHERE round_id = ?1 AND answer IS NULL AND kind = 'question' AND one_way = 0 ORDER BY number",
+        )?;
+        let ids = stmt
+            .query_map(params![round_id], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids
+    };
+    for id in &ids {
+        let place = question_place(tx, id)?;
+        write_answer(tx, actor_id, id, &place, &RoundAnswer::Recommended, at)?;
+    }
+    let release = complete_if_answered(tx, round_id, actor_id, at)?;
+    Ok((ids, release))
 }

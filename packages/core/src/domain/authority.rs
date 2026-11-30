@@ -91,6 +91,9 @@ pub enum Record<'a> {
     Story(&'a str),
     Epic(&'a str),
     Criterion(&'a str),
+    Stage(&'a str),
+    Round(&'a str),
+    Proposal(&'a str),
 }
 
 /// Who asks. Any actor but the Developer and Autopilot is no principal and is refused every act.
@@ -157,9 +160,7 @@ pub fn may(conn: &Connection, principal: &Principal, act: Act, record: Record) -
             None => format!("authority refused: actor {actor_id:?} not found"),
         })),
         Principal::Autopilot => match autopilot_may(conn, act, record) {
-            Ok(grant_id) => Verdict::Allowed {
-                grant_id: Some(grant_id),
-            },
+            Ok(grant_id) => Verdict::Allowed { grant_id },
             Err(reason) => Verdict::Refused(Refusal(format!(
                 "authority refused: Autopilot may not {}: {reason}",
                 act.as_str()
@@ -183,7 +184,13 @@ pub fn require(
     }
 }
 
-fn autopilot_may(conn: &Connection, act: Act, record: Record) -> Result<String, String> {
+fn autopilot_may(conn: &Connection, act: Act, record: Record) -> Result<Option<String>, String> {
+    // Unattended Shaping (ADR 55): no grant exists yet, so these acts rest on the hand-over of the one
+    // Epic the open scope names, and on nothing else.
+    if matches!(act, Act::Shape | Act::DecideProposal | Act::CloseStage) {
+        let target = epic_of_record(conn, record).map_err(|e| format!("{e:#}"))?;
+        return crate::domain::unattended_shaping::scope_allows(conn, target.as_deref());
+    }
     if !act.is_grantable() {
         return Err("a grant never covers it".to_string());
     }
@@ -218,7 +225,7 @@ fn autopilot_may(conn: &Connection, act: Act, record: Record) -> Result<String, 
             }
         }
     }
-    Ok(grant.id)
+    Ok(Some(grant.id))
 }
 
 /// The criterion has a Check, and the Check's run of record passed and is not stale.
@@ -247,11 +254,38 @@ fn passes_in_run_of_record(
     Ok(())
 }
 
+/// The Epic `record` sits in, or `None` for a record that names nothing or sits in no Epic.
+fn epic_of_record(conn: &Connection, record: Record) -> anyhow::Result<Option<String>> {
+    let (sql, id) = match record {
+        Record::None => return Ok(None),
+        Record::Epic(id) => return Ok(Some(id.to_string())),
+        Record::Story(id) => ("SELECT epic_id FROM stories WHERE id = ?1", id),
+        Record::Criterion(id) => (
+            "SELECT s.epic_id FROM acceptance_criteria c JOIN stories s ON s.id = c.story_id WHERE c.id = ?1",
+            id,
+        ),
+        Record::Stage(id) => ("SELECT epic_id FROM stages WHERE id = ?1", id),
+        Record::Round(id) => (
+            "SELECT s.epic_id FROM rounds r JOIN stages s ON s.id = r.stage_id WHERE r.id = ?1",
+            id,
+        ),
+        Record::Proposal(id) => ("SELECT epic_id FROM proposals WHERE id = ?1", id),
+    };
+    Ok(conn
+        .query_row(sql, params![id], |r| r.get::<_, Option<String>>(0))
+        .optional()?
+        .flatten())
+}
+
 /// The Epic, and the Story when the record is one, that `record` sits in.
 fn scope_of(conn: &Connection, record: Record) -> anyhow::Result<(String, Option<String>)> {
     match record {
         Record::None => anyhow::bail!("it names no record"),
         Record::Epic(epic_id) => Ok((epic_id.to_string(), None)),
+        Record::Stage(_) | Record::Round(_) | Record::Proposal(_) => {
+            let epic_id = epic_of_record(conn, record)?.context("the record sits in no Epic")?;
+            Ok((epic_id, None))
+        }
         Record::Story(story_id) => {
             let epic_id: String = conn
                 .query_row(

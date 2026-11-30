@@ -107,6 +107,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("mirror_issue_states", TableClass::Runtime),
     // Application settings.
     ("settings", TableClass::Infrastructure),
+    // The two-way questions unattended Shaping answered with its recommendation, one row for each; the Epic Proposal lists them.
+    ("shaping_assumptions", TableClass::Runtime),
     // The steps of shaping an Epic or a Milestone; opened by the core when shaping starts, closed
     // only by the developer. No agent writes one.
     ("stages", TableClass::Canonical),

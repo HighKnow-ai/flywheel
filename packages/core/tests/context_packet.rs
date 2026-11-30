@@ -372,6 +372,7 @@ fn an_adr_accepted_in_a_shaping_round_reaches_the_epics_story_packet_as_full_tex
             grounding: "Read the ADR index".into(),
             recommended_answer: "Yes".into(),
             because: "It is hard to reverse".into(),
+            one_way: false,
             adr: Some(AdrDraft {
                 path: format!("docs/adr/{n:04}-round.md"),
                 text: format!("# {title}\n\nDecided in the shaping Round.\n"),

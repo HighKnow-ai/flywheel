@@ -353,6 +353,7 @@ mod shaping {
                     grounding: "GLOSSARY.md".into(),
                     recommended_answer: "Yes".into(),
                     because: "Because".into(),
+                    one_way: false,
                     adr: None,
                 })
                 .collect(),

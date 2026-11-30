@@ -528,7 +528,7 @@ pub fn close_stage(
 ) -> anyhow::Result<StageClosed> {
     let at = now();
     let tx = conn.transaction()?;
-    require(&tx, actor_id, Act::CloseStage, Record::None)?;
+    require(&tx, actor_id, Act::CloseStage, Record::Stage(stage_id))?;
     let status = stage_status(&tx, stage_id)?;
     let stage = &status.stage;
     anyhow::ensure!(
@@ -548,6 +548,15 @@ pub fn close_stage(
             items.join("\n")
         );
     }
+    anyhow::ensure!(
+        !status.closes_the_record()
+            || matches!(
+                crate::domain::authority::Principal::of(&tx, actor_id)?,
+                crate::domain::authority::Principal::Developer
+            ),
+        "the {} Stage makes the Epic Ready; only the Developer closes it",
+        stage.kind.label()
+    );
     if status.next.is_none() && !status.closes_the_record() {
         anyhow::bail!(
             "the {} Stage is the last one; closing it is not available yet",

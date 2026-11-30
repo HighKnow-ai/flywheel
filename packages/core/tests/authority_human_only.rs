@@ -480,6 +480,7 @@ fn posted_round() -> (Connection, String, String) {
         grounding: "Read the spec".into(),
         recommended_answer: "Yes".into(),
         because: "It is in scope".into(),
+        one_way: false,
         adr: None,
     };
     let round = post_round(
@@ -845,7 +846,7 @@ struct AllowedCaller {
 /// The declaring domain modules and the Tauri command modules that put the act under the human's
 /// own control (each resolves the actor server-side with `local_human_actor_id`). Nothing under
 /// `packages/sidecar/src` — the process that drives an agent session — is, or may ever be, listed.
-const ALLOWED_CALLERS: [AllowedCaller; 20] = [
+const ALLOWED_CALLERS: [AllowedCaller; 21] = [
     AllowedCaller {
         suffix: "packages/core/src/domain/request_changes.rs",
         reason: "declares request_changes",
@@ -935,6 +936,11 @@ const ALLOWED_CALLERS: [AllowedCaller; 20] = [
         suffix: "packages/desktop/src-tauri/src/commands/session.rs",
         reason: "calls only from a #[cfg(test)] fixture",
         test_only: true,
+    },
+    AllowedCaller {
+        suffix: "packages/core/src/domain/unattended_shaping.rs",
+        reason: "Autopilot's acts of unattended Shaping, which Authority allows only inside the scope of one handed-over Epic",
+        test_only: false,
     },
     AllowedCaller {
         suffix: "packages/core/src/domain/hook_wiring.rs",
