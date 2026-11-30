@@ -116,6 +116,19 @@ export function kindOf(p: ProposalDto): Kind | null {
   }
 }
 
+const LEARNING_KINDS: Record<string, string> = {
+  lint_rule: "Lint rule",
+  coding_standard: "Coding standard",
+  navigation_pointer: "Navigation pointer",
+  shaping_constraint: "Shaping constraint",
+};
+
+/** The records a learning-edge Proposal rests on: `#N`, Story keys and ledger run ids. */
+function citationsOf(p: ProposalDto): string[] {
+  const value = (p.payload as { citations?: unknown } | null)?.citations;
+  return Array.isArray(value) ? value.filter((c): c is string => typeof c === "string") : [];
+}
+
 /** A kind's icon: by its verb (New, Reorder, Retire), with `layers` for a New Epic and the record's own icon for
  * an amendment. */
 function kindIcon(p: ProposalDto): ReactNode {
@@ -779,7 +792,7 @@ function TriageCard({
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="outline" data-field="kind" className="h-5.5 text-meta [&_svg]:size-[15px]">
             {kindIcon(p)}
-            {proposalKindWords(p.verb, p.targetType)}
+            {(learningEdge && LEARNING_KINDS[field(p.payload, "kind")]) || proposalKindWords(p.verb, p.targetType)}
           </Badge>
           <Tip content={formatAbsoluteTime(p.createdAt)}>
             <time dateTime={p.createdAt} className="ml-auto shrink-0 text-meta text-subtle-foreground tabular-nums">
@@ -829,7 +842,22 @@ function TriageCard({
           {intake ? (
             <IntakeSource intake={intake} />
           ) : learningEdge ? (
-            <p className="m-0 text-meta text-subtle-foreground">Drawn from the Run ledger by the retro pass</p>
+            <>
+              <p className="m-0 text-meta text-subtle-foreground">Drawn from the Run ledger by the retro pass</p>
+              {citationsOf(p).length > 0 && (
+                <ul
+                  data-field="citations"
+                  aria-label="Cited records"
+                  className="m-0 flex list-none flex-wrap gap-1.5 p-0"
+                >
+                  {citationsOf(p).map((cite) => (
+                    <li key={cite} className="rounded-sm bg-muted px-1.5 font-mono text-meta text-muted-foreground">
+                      {cite}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
           ) : putBack !== undefined ? (
             <p data-field="github-source" className="m-0 text-meta text-subtle-foreground">
               {fromGithubWords(putBack)}

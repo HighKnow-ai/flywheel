@@ -140,6 +140,16 @@ pub trait LandingPort {
     ) -> Result<Vec<String>, String> {
         Err("this port cannot read a diff".to_string())
     }
+    /// The path of the diff `base...head` that is one-way in every project (`ONE_WAY_PATHS`), if any.
+    /// A port with no diff reader names none.
+    fn one_way_path(
+        &mut self,
+        _repo: &Path,
+        _base: &str,
+        _head: &str,
+    ) -> Result<Option<String>, String> {
+        Ok(None)
+    }
     /// Run the request's failed gate jobs again.
     fn rerun_gate(&mut self, _forge: Forge, _repo: &Path, _branch: &str) -> Result<(), String> {
         Err("this port cannot run a gate again".to_string())

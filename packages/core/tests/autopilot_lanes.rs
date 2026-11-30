@@ -16,6 +16,7 @@ use flywheel_core::autopilot::apply::{tick, Host};
 use flywheel_core::autopilot::batch::{
     join_batch, BatchPlan, Commanded, LandingPort, LandingRead, LaneRead, Opened,
 };
+use flywheel_core::autopilot::lane;
 use flywheel_core::autopilot::rules::{
     plan, Action, FormingBatch, LandingKind, Limits, ProjectView, RiskLane, Snapshot, StoryView,
 };
@@ -200,6 +201,9 @@ struct FakePort {
     calls: Arc<Mutex<Vec<String>>>,
     lanes: Arc<Mutex<HashMap<String, Result<LaneRead, String>>>>,
     reads: Arc<Mutex<Vec<String>>>,
+    one_way: Arc<Mutex<HashMap<String, String>>>,
+    diffs: Arc<Mutex<Vec<String>>>,
+    diff_errors: Arc<Mutex<HashMap<String, String>>>,
     board: Arc<Mutex<Option<Arc<Mutex<Connection>>>>>,
     lock_was_free: Arc<AtomicBool>,
 }
@@ -213,6 +217,20 @@ impl FakePort {
                 rule: rule.to_string(),
             }),
         );
+    }
+
+    fn touch_one_way_path(&self, head: &str, path: &str) {
+        self.one_way
+            .lock()
+            .unwrap()
+            .insert(head.to_string(), path.to_string());
+    }
+
+    fn fail_diff(&self, head: &str, why: &str) {
+        self.diff_errors
+            .lock()
+            .unwrap()
+            .insert(head.to_string(), why.to_string());
     }
 
     fn fail(&self, head: &str, why: &str) {
@@ -269,6 +287,14 @@ impl LandingPort for FakePort {
             .get(head)
             .cloned()
             .unwrap_or_else(|| Err("no answer".to_string()))
+    }
+
+    fn one_way_path(&mut self, _: &Path, _: &str, head: &str) -> Result<Option<String>, String> {
+        self.diffs.lock().unwrap().push(head.to_string());
+        if let Some(why) = self.diff_errors.lock().unwrap().get(head) {
+            return Err(why.clone());
+        }
+        Ok(self.one_way.lock().unwrap().get(head).cloned())
     }
 
     fn read_landing(
@@ -596,6 +622,36 @@ fn a_project_with_no_lane_command_keeps_the_lane_its_story_has() {
 }
 
 #[test]
+fn a_story_that_changes_the_adapter_file_is_one_way_in_a_project_with_no_lane_command() {
+    with_scratch_worktree_root(|_| {
+        let mut b = board(2);
+        set_lane_command(&mut b.conn, &b.human.clone(), &b.project_id.clone(), None).unwrap();
+        let (keys, heads) = (b.keys.clone(), b.heads.clone());
+        let port = FakePort::default();
+        port.touch_one_way_path(&heads[0], ".flywheel/adapter.json");
+        let limits = Limits {
+            batch_size: 1,
+            ..Limits::default()
+        };
+
+        let conn = tick_with(b, &port, &limits, Timestamp::now());
+
+        assert!(port.reads.lock().unwrap().is_empty());
+        assert_eq!(port.calls(), vec![format!("open_request {}", keys[1])]);
+        let lane: String = conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT lane FROM story_lanes WHERE head_sha = ?1",
+                [&heads[0]],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(lane, "one_way");
+    });
+}
+
+#[test]
 fn a_lane_is_stored_only_for_a_story_whose_epic_holds_a_live_grant() {
     with_scratch_worktree_root(|_| {
         let mut b = board(1);
@@ -613,5 +669,102 @@ fn a_lane_is_stored_only_for_a_story_whose_epic_holds_a_live_grant() {
 
         assert!(refused.is_err());
         assert!(story_lane(&b.conn, &b.ids[0]).unwrap().is_none());
+    });
+}
+
+/// One pass of the landing check's lane read, as phase zero of a tick runs it.
+fn read_pass(conn: &mut Connection, port: &mut FakePort) {
+    let candidates = lane::candidates(conn).unwrap();
+    lane::store_lanes(conn, lane::read_lanes(port, candidates));
+}
+
+#[test]
+fn a_story_in_a_project_with_no_lane_command_is_read_once_per_handed_off_head() {
+    with_scratch_worktree_root(|_| {
+        let mut b = board(1);
+        set_lane_command(&mut b.conn, &b.human.clone(), &b.project_id.clone(), None).unwrap();
+        b.conn
+            .execute(
+                "INSERT INTO story_lanes (story_id, lane, source, classified_at) VALUES (?1, 'wide', 'shaping', '2026-11-28T00:00:00+00:00')",
+                [&b.ids[0]],
+            )
+            .unwrap();
+        let (id, head) = (b.ids[0].clone(), b.heads[0].clone());
+        let port = FakePort::default();
+
+        let mut port = port;
+        let mut conn = b.conn;
+        for _ in 0..6 {
+            read_pass(&mut conn, &mut port);
+        }
+
+        assert_eq!(
+            port.diffs.lock().unwrap().as_slice(),
+            std::slice::from_ref(&head)
+        );
+        {
+            let lane = story_lane(&conn, &id).unwrap().unwrap();
+            assert_eq!(lane.lane.as_str(), "wide");
+            assert_eq!(lane.source, LaneSource::Shaping);
+            assert_eq!(
+                count(
+                    &conn,
+                    "SELECT COUNT(*) FROM events WHERE event_type = 'story.lane_set'"
+                ),
+                0
+            );
+        }
+
+        let new_head = "b".repeat(40);
+        {
+            conn.execute(
+                "UPDATE reviews SET head_sha = ?1 WHERE story_id = ?2",
+                [&new_head, &id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO run_ledger (id, subject_type, subject_id, kind, actor_id, head_sha, verdict, started_at, recorded_at, check_id, exit_code, output_tail) \
+                 SELECT 'Z' || substr(id, 2), subject_type, subject_id, kind, actor_id, ?1, verdict, started_at, recorded_at, check_id, exit_code, output_tail \
+                 FROM run_ledger WHERE kind = 'check' AND head_sha = ?2",
+                [&new_head, &head],
+            )
+            .unwrap();
+        }
+        for _ in 0..3 {
+            read_pass(&mut conn, &mut port);
+        }
+
+        assert_eq!(*port.diffs.lock().unwrap(), [head, new_head]);
+    });
+}
+
+#[test]
+fn a_read_that_fails_in_a_project_with_no_lane_command_writes_one_skip_per_head() {
+    with_scratch_worktree_root(|_| {
+        let mut b = board(1);
+        set_lane_command(&mut b.conn, &b.human.clone(), &b.project_id.clone(), None).unwrap();
+        let head = b.heads[0].clone();
+        let port = FakePort::default();
+        port.fail_diff(&head, "git is gone");
+
+        let db = tick_with(b, &port, &Limits::default(), Timestamp::now());
+        for _ in 0..5 {
+            tick(
+                &db,
+                &FakeHost(port.clone()),
+                &Limits::default(),
+                Timestamp::now(),
+            );
+        }
+
+        assert_eq!(port.diffs.lock().unwrap().len(), 1);
+        let conn = db.lock().unwrap();
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT COUNT(*) FROM run_ledger WHERE kind = 'skip' AND evidence_ref = 'its Risk lane could not be read: git is gone'"
+            ),
+            1
+        );
     });
 }

@@ -845,7 +845,7 @@ struct AllowedCaller {
 /// The declaring domain modules and the Tauri command modules that put the act under the human's
 /// own control (each resolves the actor server-side with `local_human_actor_id`). Nothing under
 /// `packages/sidecar/src` — the process that drives an agent session — is, or may ever be, listed.
-const ALLOWED_CALLERS: [AllowedCaller; 19] = [
+const ALLOWED_CALLERS: [AllowedCaller; 20] = [
     AllowedCaller {
         suffix: "packages/core/src/domain/request_changes.rs",
         reason: "declares request_changes",
@@ -935,6 +935,11 @@ const ALLOWED_CALLERS: [AllowedCaller; 19] = [
         suffix: "packages/desktop/src-tauri/src/commands/session.rs",
         reason: "calls only from a #[cfg(test)] fixture",
         test_only: true,
+    },
+    AllowedCaller {
+        suffix: "packages/core/src/domain/hook_wiring.rs",
+        reason: "the Developer's onboarding writes the Check of the hook Story, under the actor it is given",
+        test_only: false,
     },
     AllowedCaller {
         suffix: "packages/core/src/autopilot/batch.rs",

@@ -54,6 +54,7 @@ use crate::domain::check::{check_for_criterion, mark_last_run_stale_in_tx, set_c
 use crate::domain::epic::{
     create_epic_in_tx, get_epic, set_epic_state_in_tx, update_epic_in_tx, EpicSpec, EpicState,
 };
+use crate::domain::foggy_milestone::{clean_research_questions, write_research_questions_in_tx};
 use crate::domain::milestone::{
     create_milestone_in_tx, get_milestone, move_milestone_in_tx, set_milestone_state_in_tx,
     update_milestone_in_tx, MilestoneState,
@@ -406,6 +407,9 @@ pub enum RoadmapChange {
     CreateMilestone {
         title: String,
         exit_test: Option<String>,
+        /// A foggy idea's research questions (decision #2102): each becomes a Quick Story in the
+        /// Milestone once the Developer accepts. Empty for a clear Milestone.
+        research_questions: Vec<String>,
     },
     AmendMilestone {
         milestone_id: String,
@@ -427,6 +431,25 @@ pub enum RoadmapChange {
     DropEpic {
         epic_id: String,
     },
+}
+
+/// The `research_questions` of a Milestone change: absent or null is none; otherwise a list of texts.
+fn research_questions_of(value: &Value) -> anyhow::Result<Vec<String>> {
+    let Some(raw) = value.get("research_questions").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let list = raw
+        .as_array()
+        .context("`research_questions` is not a list of texts")?;
+    let questions = list
+        .iter()
+        .map(|q| {
+            q.as_str()
+                .map(str::to_string)
+                .context("a research question is not a text")
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    clean_research_questions(&questions)
 }
 
 /// A trimmed, non-blank string field of `value`, or `None`; refused when longer than `max`.
@@ -577,6 +600,7 @@ impl RoadmapChange {
                     MAX_ROADMAP_TEXT_LEN,
                     "the exit test",
                 )?,
+                research_questions: research_questions_of(payload)?,
             },
             (ProposalVerb::Amend, ProposalTarget::Milestone) => {
                 let title = optional_text(
@@ -645,11 +669,15 @@ impl RoadmapChange {
     /// The Proposal this change files: its verb, target, target id and payload.
     pub fn to_proposal(&self) -> (ProposalVerb, ProposalTarget, Option<&str>, Value) {
         match self {
-            RoadmapChange::CreateMilestone { title, exit_test } => (
+            RoadmapChange::CreateMilestone {
+                title,
+                exit_test,
+                research_questions,
+            } => (
                 ProposalVerb::Create,
                 ProposalTarget::Milestone,
                 None,
-                json!({ "title": title, "exit_test": exit_test }),
+                json!({ "title": title, "exit_test": exit_test, "research_questions": research_questions }),
             ),
             RoadmapChange::AmendMilestone {
                 milestone_id,
@@ -705,10 +733,28 @@ impl RoadmapChange {
             )
         };
         match self {
-            RoadmapChange::CreateMilestone { title, exit_test } => match exit_test {
-                Some(exit) => format!("New Milestone \"{title}\" (exit test: {exit})"),
-                None => format!("New Milestone \"{title}\""),
-            },
+            RoadmapChange::CreateMilestone {
+                title,
+                exit_test,
+                research_questions,
+            } => {
+                let mut line = format!("New Milestone \"{title}\"");
+                if let Some(exit) = exit_test {
+                    line.push_str(&format!(" (exit test: {exit})"));
+                }
+                if !research_questions.is_empty() {
+                    line.push_str(&format!(
+                        ", foggy, with {} research question{}",
+                        research_questions.len(),
+                        if research_questions.len() == 1 {
+                            ""
+                        } else {
+                            "s"
+                        }
+                    ));
+                }
+                line
+            }
             RoadmapChange::AmendMilestone {
                 milestone_id,
                 title,
@@ -958,6 +1004,9 @@ pub fn validate_payload(
     target: ProposalTarget,
     payload: &Value,
 ) -> anyhow::Result<()> {
+    if crate::domain::retro::is_learning_edge(payload) {
+        return crate::domain::retro::validate_payload(payload);
+    }
     if is_spec_change(verb, target) && !is_forge_edit(payload) {
         SpecChange::from_payload(payload)?;
     }
@@ -1034,6 +1083,9 @@ pub(crate) fn apply_in_tx(
     accepted: &Accepted,
     payload: &Value,
 ) -> anyhow::Result<Applied> {
+    if crate::domain::retro::is_learning_edge(payload) {
+        return Ok(Applied::RecordedOnly);
+    }
     if RoadmapChange::is_kind(accepted.verb, accepted.target) {
         let change = RoadmapChange::from_proposal(
             accepted.verb,
@@ -1193,8 +1245,12 @@ fn apply_roadmap_change(
 ) -> anyhow::Result<Applied> {
     let detail = |label: String| json!({ "label": label, "proposal_id": accepted.id });
     let record_id = match change {
-        RoadmapChange::CreateMilestone { title, exit_test } => {
-            create_milestone_in_tx(
+        RoadmapChange::CreateMilestone {
+            title,
+            exit_test,
+            research_questions,
+        } => {
+            let id = create_milestone_in_tx(
                 tx,
                 accepted.project_id,
                 actor_id,
@@ -1204,7 +1260,9 @@ fn apply_roadmap_change(
                     "Accepted a Proposal: added Milestone \"{title}\", in Shaping"
                 )),
             )?
-            .id
+            .id;
+            write_research_questions_in_tx(tx, actor_id, &id, research_questions)?;
+            id
         }
         RoadmapChange::AmendMilestone {
             milestone_id,

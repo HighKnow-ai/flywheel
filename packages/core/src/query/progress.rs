@@ -27,6 +27,8 @@
 use anyhow::Context;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use crate::domain::foggy_milestone::RESEARCH_EPIC_TITLE;
+
 /// A Milestone's or an Epic's Stories, counted by state with attention split out of Running.
 /// `running` counts only the Running Stories that are neither Waiting on you nor Stopped.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -77,6 +79,8 @@ pub struct EpicProgress {
     /// Its Proposals awaiting triage (`crate::query::awaits_triage`, issue #162): the roster's
     /// "n Proposals" marker.
     pub proposals: i64,
+    /// Whether it holds a foggy Milestone's research questions (`domain::foggy_milestone`).
+    pub research: bool,
 }
 
 /// An Epic in Shaping's open Stage and that Stage's latest Round. Every field is empty before shaping
@@ -244,10 +248,12 @@ pub fn epic_progress(conn: &Connection, milestone_id: &str) -> anyhow::Result<Ve
     let mut stmt = conn.prepare(EPIC_PROGRESS_SQL)?;
     let rows = stmt
         .query_map(params![milestone_id], |row| {
+            let title: String = row.get(2)?;
             Ok(EpicProgress {
                 epic_id: row.get(0)?,
                 key: row.get(1)?,
-                title: row.get(2)?,
+                research: title == RESEARCH_EPIC_TITLE,
+                title,
                 state: row.get(3)?,
                 counts: counts_at(row, 4)?,
                 attention: row.get(13)?,

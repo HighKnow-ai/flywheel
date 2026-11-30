@@ -764,26 +764,39 @@ pub fn write_story_by_hand(
     description: Option<&str>,
     criteria: &[HandWrittenCriterion],
 ) -> anyhow::Result<Story> {
+    let tx = conn.transaction()?;
+    let story = write_story_by_hand_in_tx(&tx, actor_id, epic_id, title, description, criteria)?;
+    tx.commit()
+        .context("failed to commit write_story_by_hand")?;
+    Ok(story)
+}
+
+/// [`write_story_by_hand`] inside the caller's transaction.
+pub(crate) fn write_story_by_hand_in_tx(
+    tx: &Transaction,
+    actor_id: &str,
+    epic_id: &str,
+    title: &str,
+    description: Option<&str>,
+    criteria: &[HandWrittenCriterion],
+) -> anyhow::Result<Story> {
     anyhow::ensure!(
         !criteria.is_empty(),
         "a Story needs at least one Acceptance criterion before it is Ready"
     );
-    let tx = conn.transaction()?;
-    require(&tx, actor_id, Act::Shape, Record::None)?;
-    let mut story = create_story_in_tx(&tx, actor_id, epic_id, title, description, None)?;
+    require(tx, actor_id, Act::Shape, Record::None)?;
+    let mut story = create_story_in_tx(tx, actor_id, epic_id, title, description, None)?;
     for criterion in criteria {
-        let created = create_criterion_in_tx(&tx, actor_id, &story.id, criterion.statement)?;
+        let created = create_criterion_in_tx(tx, actor_id, &story.id, criterion.statement)?;
         if let Some(command) = criterion
             .check_command
             .map(str::trim)
             .filter(|c| !c.is_empty())
         {
-            set_check_in_tx(&tx, actor_id, &created.id, command, None)?;
+            set_check_in_tx(tx, actor_id, &created.id, command, None)?;
         }
     }
-    set_story_state_in_tx(&tx, actor_id, &story.id, StoryState::Ready)?;
-    tx.commit()
-        .context("failed to commit write_story_by_hand")?;
+    set_story_state_in_tx(tx, actor_id, &story.id, StoryState::Ready)?;
     story.state = StoryState::Ready.as_str().to_string();
     Ok(story)
 }

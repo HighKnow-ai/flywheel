@@ -16,6 +16,7 @@ use crate::domain::acceptance_criterion::create_criterion_in_tx;
 use crate::domain::actor::system_actor;
 use crate::domain::epic::{create_epic_in_tx, EpicSpec};
 use crate::domain::intake::{adopt_in_tx, already_filed, intake_payload, is_trusted_author};
+use crate::domain::issue_adoption::{adoption_decided, not_adopted_reason};
 use crate::domain::issue_mirror::{MirrorPacing, MirrorSettings, Pacer};
 use crate::domain::milestone::{create_milestone_in_tx, current_milestone};
 use crate::domain::now;
@@ -34,7 +35,7 @@ fn red_branch(title: &str) -> Option<&str> {
     (!branch.is_empty() && !branch.contains(char::is_whitespace)).then_some(branch)
 }
 
-fn issue_url(target: &MirrorTarget, number: u64) -> String {
+pub(crate) fn issue_url(target: &MirrorTarget, number: u64) -> String {
     format!("https://github.com/{}/issues/{number}", target.repo)
 }
 
@@ -49,6 +50,8 @@ pub(crate) fn take_in(
     if issue.closed
         || issue.body.contains("<!-- flywheel:")
         || already_filed(conn, project_id, issue.number)?
+        || not_adopted_reason(&issue.labels).is_some()
+        || adoption_decided(conn, project_id, issue.number)?
     {
         return Ok(false);
     }
@@ -61,15 +64,44 @@ pub(crate) fn take_in(
         fix_red_main(conn, project_id, issue, &url)?;
         return Ok(true);
     }
+    file_intake(
+        conn,
+        project_id,
+        &url,
+        settings,
+        issue,
+        &format!(
+            "{} opened GitHub issue #{} and no one has triaged it.",
+            issue.author, issue.number
+        ),
+        false,
+    )?;
+    Ok(true)
+}
+
+/// File the Intake Proposal of `issue`. `epic_shaped` marks an outside issue that reads as an Epic of
+/// Stories: the card says so and the text stays out.
+pub(crate) fn file_intake(
+    conn: &Connection,
+    project_id: &str,
+    url: &str,
+    settings: &MirrorSettings,
+    issue: &IssueView,
+    rationale: &str,
+    epic_shaped: bool,
+) -> anyhow::Result<()> {
     let trusted = is_trusted_author(settings, &issue.author);
-    let payload = intake_payload(
+    let mut payload = intake_payload(
         issue.number,
         &issue.author,
-        &url,
+        url,
         &issue.title,
         &issue.body,
         trusted,
     );
+    if epic_shaped {
+        payload["intake"]["epic_shaped"] = json!(true);
+    }
     let actor = system_actor(conn)?.id;
     let tx = conn.unchecked_transaction()?;
     file_proposal_in_tx(
@@ -83,15 +115,12 @@ pub(crate) fn take_in(
             target: ProposalTarget::Story,
             target_id: None,
             payload,
-            rationale: Some(&format!(
-                "{} opened GitHub issue #{} and no one has triaged it.",
-                issue.author, issue.number
-            )),
+            rationale: Some(rationale),
         },
         &now(),
     )?;
     tx.commit()?;
-    Ok(true)
+    Ok(())
 }
 
 /// The Ready Story "Fix red main" for a gate's issue. The Epic "Upkeep" is made when the project has

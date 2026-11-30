@@ -483,7 +483,10 @@ struct Row {
 
 /// The target of a project's writes, or `None` when the project has none (mirror off, or no GitHub
 /// repository to name).
-fn mirror_target(conn: &Connection, project_id: &str) -> anyhow::Result<Option<MirrorTarget>> {
+pub(crate) fn mirror_target(
+    conn: &Connection,
+    project_id: &str,
+) -> anyhow::Result<Option<MirrorTarget>> {
     let (enabled, repo, repo_path): (i64, Option<String>, String) = conn.query_row(
         "SELECT mirror_enabled, mirror_repo, repo_path FROM projects WHERE id = ?1",
         params![project_id],

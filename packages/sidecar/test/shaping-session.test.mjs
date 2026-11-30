@@ -375,6 +375,8 @@ test("propose_roadmap_change and roadmap_holds are listed with each change kind 
     "drop_epic",
   ]);
   assert.match(propose.description, /round_wait/);
+  assert.equal(propose.inputSchema.properties.research_questions.type, "array");
+  assert.equal(propose.inputSchema.properties.research_questions.maxItems, 12);
   const holds = SHAPING_TOOL_DEFINITIONS.find((tool) => tool.name === "roadmap_holds");
   assert.deepEqual(holds.inputSchema.required, ["why"]);
   assert.match(holds.description, /Roadmap still holds/);

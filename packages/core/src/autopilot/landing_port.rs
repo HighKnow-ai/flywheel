@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::batch::{BatchPlan, BatchStory, Commanded, LandingPort, LandingRead, LaneRead, Opened};
 use crate::check_runner::{login_shell, run_in_shell, ShellOutcome};
-use crate::domain::story_lane::RiskLane;
+use crate::domain::story_lane::{one_way_path, RiskLane};
 use crate::forge::{last_line, Forge, ForgeCli, GateVerdict};
 use crate::git;
 
@@ -211,6 +211,16 @@ impl LandingPort for GitForgePort {
             .filter(|l| !l.is_empty())
             .map(str::to_string)
             .collect())
+    }
+
+    fn one_way_path(
+        &mut self,
+        repo: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Option<String>, String> {
+        let paths = self.story_paths(repo, base, head)?;
+        Ok(one_way_path(&paths).map(str::to_string))
     }
 
     fn rerun_gate(&mut self, forge: Forge, repo: &Path, branch: &str) -> Result<(), String> {

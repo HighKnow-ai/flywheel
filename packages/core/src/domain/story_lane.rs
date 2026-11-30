@@ -58,6 +58,30 @@ pub struct StoryLane {
     pub head_sha: Option<String>,
 }
 
+/// Files whose change is one-way in every project: they decide what Autopilot runs, so only the
+/// Developer merges a change to them. A lane command cannot lower this.
+pub const ONE_WAY_PATHS: [&str; 1] = [crate::domain::adapter_config::ADAPTER_FILE];
+
+/// The first of `paths` that is one-way by this rule.
+pub fn one_way_path<S: AsRef<str>>(paths: &[S]) -> Option<&str> {
+    paths
+        .iter()
+        .map(AsRef::as_ref)
+        .find(|path| ONE_WAY_PATHS.contains(&path.trim_start_matches("./")))
+}
+
+/// The lane command's reading, raised to one-way when the diff touches a path of [`ONE_WAY_PATHS`].
+pub fn with_one_way_rule(
+    lane: RiskLane,
+    rule: String,
+    touched: Option<&str>,
+) -> (RiskLane, String) {
+    match touched {
+        Some(path) => (RiskLane::OneWay, format!("it changes {path}")),
+        None => (lane, rule),
+    }
+}
+
 /// The longest lane command Flywheel stores.
 pub const LANE_COMMAND_MAX_LEN: usize = 500;
 
@@ -248,10 +272,41 @@ pub fn lane_settled(conn: &Connection, story_id: &str) -> anyhow::Result<bool> {
     if lane_command(conn, &project_id)?.is_none() {
         return Ok(true);
     }
+    landing_read_at_head(conn, story_id)
+}
+
+/// Whether the landing check has read the Story's lane at the head it last handed off.
+pub fn landing_read_at_head(conn: &Connection, story_id: &str) -> anyhow::Result<bool> {
     let head = handed_off_head(conn, story_id)?;
     Ok(story_lane(conn, story_id)?.is_some_and(|l| {
         l.source == LaneSource::Landing && l.head_sha.is_some() && l.head_sha == head
     }))
+}
+
+/// Remember that the landing check read the Story's diff at `head`, whatever it found. A project with
+/// no lane command stores a lane only for a one-way path, so this is what stops the next tick from
+/// reading the same head again. It changes no lane.
+pub fn mark_lane_read(conn: &Connection, story_id: &str, head: &str) -> anyhow::Result<()> {
+    conn.execute(
+        "INSERT INTO story_lane_reads (story_id, head_sha) VALUES (?1, ?2) \
+         ON CONFLICT (story_id) DO UPDATE SET head_sha = ?2",
+        params![story_id, head],
+    )
+    .context("failed to remember the lane read")?;
+    Ok(())
+}
+
+/// Whether [`mark_lane_read`] remembered a read at the head the Story last handed off.
+pub fn lane_read_marked(conn: &Connection, story_id: &str) -> anyhow::Result<bool> {
+    let marked: Option<String> = conn
+        .query_row(
+            "SELECT head_sha FROM story_lane_reads WHERE story_id = ?1",
+            params![story_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .context("failed to read the lane read marker")?;
+    Ok(marked.is_some() && marked == handed_off_head(conn, story_id)?)
 }
 
 /// Why the Story may not join this Landing, from its stored lane. A one-way Story is prepare-only:

@@ -180,6 +180,8 @@ export interface EpicProgressDto {
   shaping?: ShapingMarkerDto | null;
   /** Its Proposals awaiting triage (issue #162): the roster's "n Proposals" marker. */
   proposals?: number;
+  /** Whether it holds a foggy Milestone's research questions (decision #2102): the roster marks it "Research". */
+  research?: boolean;
 }
 
 /** An Epic in Shaping's open Stage and that Stage's latest Round — mirrors `commands/roadmap.rs`'s

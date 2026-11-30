@@ -111,6 +111,33 @@ fn register_beside(
     )
     .map_err(|e| e.to_string())?;
 
+    // The adapter file and the remote's default branch, read with no board lock held. A refused file
+    // changes nothing and is told on stderr; registration itself stands.
+    match flywheel_core::domain::adapter_config::refresh_project(
+        &mut conn,
+        &actor_id,
+        &project.id,
+        Path::new(&project.repo_path),
+    ) {
+        Ok(applied) => {
+            if let Some(reason) = applied.refused {
+                eprintln!(
+                    "flywheel core: adapter file of {} refused: {reason}",
+                    project.name
+                );
+            }
+        }
+        Err(e) => eprintln!(
+            "flywheel core: adapter settings of {} not read: {e:#}",
+            project.name
+        ),
+    }
+    let project = flywheel_core::domain::project::list_projects(&conn)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|p| p.id == project.id)
+        .unwrap_or(project);
+
     Ok(project.into())
 }
 

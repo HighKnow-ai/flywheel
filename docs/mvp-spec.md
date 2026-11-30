@@ -408,7 +408,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 
 ### Ideation and Shaping
 
-- **Ideation** is Cyril's conversation with Claude. Every one-way decision is made there: the roadmap Rounds and an Epic's first Stage. A foggy idea becomes a Milestone in Shaping.
+- **Ideation** is Cyril's conversation with Claude. Every one-way decision is made there: the roadmap Rounds and an Epic's first Stage. A foggy idea becomes a Milestone in Shaping. Ideation files it as a `create_milestone` change with `research_questions`; accepting it writes the Milestone and one Quick Story per question in its Epic "Research questions", and each hand-off comes back in the Milestone's shaping packet.
 - **Shaping** is narrowed to Claude's unattended work. It turns Ideation's outcome into Stories with criteria, Checks and blocking edges, and ends in one Epic Proposal.
 - Unattended Shaping answers two-way questions itself and lists them as assumptions on the Epic Proposal. A one-way question waits as a Round.
 - Under Autopilot, every criterion carries a Check.
@@ -469,7 +469,10 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 
 - Onboarding ends in one dry-run report that Cyril accepts. Open issues are adopted, then reshaped.
 - `.flywheel/adapter.json` holds the **Project adapter**: the isolated checkout, scoped checks, Batch landing, the Merge gate status and the Risk lane rules. Flywheel's hooks are wired into the repo's hook manager.
+- The file is version 1 with four keys: `version`, `entry` (how to call the adapter's JSON entry), `landing` and `lane`. The core reads it when a project is registered, from the default branch as committed (`origin/<default>`, or the local branch when the remote has none), never from the working tree, and its `landing` and `lane` fill the project's landing and lane commands. A file that breaks a rule is refused whole, with its reason. A change to the file is one-way: the lane rules never lower it, so only the Developer merges it. The landing check applies this rule to a project with no lane command too, so the Story that first adds the file is never merged by Autopilot.
+- Onboarding does not edit the hook manager. It creates a prepare-only Story that wires the hooks into the manager it finds (Lefthook, Husky or plain git hooks). The default branch is what `git ls-remote --symref origin HEAD` names.
 - The default **Conventions** are criterion ↔ Check and issue ↔ artefact, plus decision ↔ test once a repo keeps ADRs.
+  Onboarding finds or defaults them (`discover_conventions`) and the Developer turns one off per project. A breach is a finding in a Story's review and in the retro pass's input (the project-level findings, one lint-rule candidate per Convention); it never blocks a merge. An ADR marked `enforceable: false` is exempt from decision ↔ test, and the dry-run report counts those.
 - **The retro pass** runs weekly and on every Escalation. Run results become permanent constraints only as Proposals that Cyril accepts: the **learning edge**.
 
 ### The Project adapter contract

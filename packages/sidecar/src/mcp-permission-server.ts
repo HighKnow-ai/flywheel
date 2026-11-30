@@ -339,7 +339,7 @@ export const SHAPING_TOOL_DEFINITIONS = [
   {
     name: "propose_roadmap_change",
     description:
-      "In a roadmap Round, propose one change to the Roadmap, with one line on why. `change` is one of: create_milestone (title: the outcome in one line, no date; exit_test), amend_milestone (milestone_id; a new title and/or exit_test), reorder_milestone (milestone_id; before_milestone_id, or null for the end of the Roadmap), retire_milestone (milestone_id), add_epic (title; problem; milestone_id, which defaults to the Milestone after the Current one) or drop_epic (epic_id). Use the ids your packet shows. The change shows on the Roadmap strip as a ghost row the developer accepts, amends or rejects; nothing changes until they do. A Done Milestone is frozen, a Milestone holding an open Epic cannot be retired and an Epic holding an open Story cannot be dropped. This call is answered at once; once every change is proposed, call round_wait for the developer's decisions.",
+      "In a roadmap Round, propose one change to the Roadmap, with one line on why. `change` is one of: create_milestone (title: the outcome in one line, no date; exit_test; research_questions, for a foggy idea that cannot be shaped into an Epic yet: up to 12 questions, each run as a Quick Story in the new Milestone once accepted, whose answers come back to its shaping), amend_milestone (milestone_id; a new title and/or exit_test), reorder_milestone (milestone_id; before_milestone_id, or null for the end of the Roadmap), retire_milestone (milestone_id), add_epic (title; problem; milestone_id, which defaults to the Milestone after the Current one) or drop_epic (epic_id). Use the ids your packet shows. The change shows on the Roadmap strip as a ghost row the developer accepts, amends or rejects; nothing changes until they do. A Done Milestone is frozen, a Milestone holding an open Epic cannot be retired and an Epic holding an open Story cannot be dropped. This call is answered at once; once every change is proposed, call round_wait for the developer's decisions.",
     inputSchema: {
       type: "object",
       properties: {
@@ -355,6 +355,12 @@ export const SHAPING_TOOL_DEFINITIONS = [
         },
         title: { type: "string", maxLength: 200, description: "A new Milestone's outcome, a new title, or a new Epic's title." },
         exit_test: { type: "string", maxLength: 4000, description: "The Milestone's exit test: observable, with no date." },
+        research_questions: {
+          type: "array",
+          maxItems: 12,
+          items: { type: "string", minLength: 1, maxLength: 1000 },
+          description: "create_milestone, for a foggy idea: the questions to answer before any Epic can be shaped.",
+        },
         problem: { type: "string", maxLength: 4000, description: "add_epic: the problem the new Epic solves." },
         why: { type: "string", minLength: 1, description: "One line: what in the trigger or the board makes this change right." },
       },

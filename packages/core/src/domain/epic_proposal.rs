@@ -485,6 +485,15 @@ pub fn submit_epic_proposal(
 ) -> anyhow::Result<()> {
     let tx = conn.transaction()?;
     require(&tx, actor_id, Act::Shape, Record::None)?;
+    submit_in_tx(&tx, actor_id, epic_id)?;
+    tx.commit()
+        .context("failed to commit submit_epic_proposal")?;
+    Ok(())
+}
+
+/// [`submit_epic_proposal`] inside the caller's transaction, without its Authority check: the caller
+/// answers for the actor.
+pub(crate) fn submit_in_tx(tx: &Transaction, actor_id: &str, epic_id: &str) -> anyhow::Result<()> {
     let (project_id, key, state, proposed_at): (String, String, String, Option<String>) = tx
         .query_row(
             "SELECT project_id, key, state, proposed_at FROM epics WHERE id = ?1",
@@ -513,7 +522,7 @@ pub fn submit_epic_proposal(
         params![at, epic_id],
     )?;
     record_event(
-        &tx,
+        tx,
         &project_id,
         "epic",
         epic_id,
@@ -526,8 +535,6 @@ pub fn submit_epic_proposal(
         &serde_json::json!({ "stories": stories, "label": format!("Proposed Epic {key} for acceptance") }),
         &at,
     )?;
-    tx.commit()
-        .context("failed to commit submit_epic_proposal")?;
     Ok(())
 }
 

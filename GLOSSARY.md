@@ -268,6 +268,10 @@ _Avoid_: Log, history
 The path by which run results become permanent constraints on later runs, always as Proposals the developer accepts.
 _Avoid_: Feedback loop, self-improvement
 
+**Retro pass**:
+The pass that reads the Run ledger and the board for what went wrong since the last pass, and files at most 3 learning-edge Proposals, each citing its records. It runs weekly and on each Escalation.
+_Avoid_: Retrospective, post-mortem
+
 **Project adapter**:
 The per-project settings Autopilot uses for the isolated checkout, scoped checks, Batch landing, the Merge gate status and the Risk lane rules.
 _Avoid_: Repo adapter, integration, plugin

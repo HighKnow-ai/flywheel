@@ -250,6 +250,8 @@ pub struct EpicProgressDto {
     pub shaping: Option<ShapingMarkerDto>,
     /// Its Proposals awaiting triage (issue #162): the roster's "n Proposals" marker.
     pub proposals: i64,
+    /// Whether it holds a foggy Milestone's research questions: the roster marks it "Research".
+    pub research: bool,
 }
 
 /// An Epic in Shaping's open Stage and that Stage's latest Round (`flywheel_core::query::progress::ShapingMarker`).
@@ -330,6 +332,7 @@ pub fn milestone_progress(
             attention: e.attention,
             shaping: e.shaping.map(Into::into),
             proposals: e.proposals,
+            research: e.research,
         })
         .collect();
     Ok(Some(MilestoneProgressDto {

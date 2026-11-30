@@ -518,6 +518,10 @@ pub(crate) fn file_proposal_in_tx(
     now: &str,
 ) -> anyhow::Result<String> {
     validate_payload(new.verb, new.target, &new.payload)?;
+    anyhow::ensure!(
+        new.session_id.is_none() || !crate::domain::retro::is_learning_edge(&new.payload),
+        "a session never files a learning-edge Proposal: the retro pass does"
+    );
     let id = new_id();
     let ((stage_id, round_id), duplicate_of) = match new.session_id {
         None => ((None, None), None),

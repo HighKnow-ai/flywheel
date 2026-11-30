@@ -12,7 +12,7 @@ use anyhow::Context;
 use rusqlite::{params, Connection};
 
 use super::batch::{LandingPort, LaneRead};
-use crate::domain::story_lane::record_shaping_lane;
+use crate::domain::story_lane::{one_way_path, record_shaping_lane, with_one_way_rule};
 use crate::notice::{Notice, Notices};
 
 /// The most paths one guess carries.
@@ -119,7 +119,8 @@ pub fn read_guesses(
             let read = port
                 .read_paths_lane(Path::new(&c.repo), &c.command, &c.paths)
                 .ok()?;
-            Some((c, read))
+            let (lane, rule) = with_one_way_rule(read.lane, read.rule, one_way_path(&c.paths));
+            Some((c, LaneRead { lane, rule }))
         })
         .collect()
 }

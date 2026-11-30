@@ -4,6 +4,7 @@
  * trace the core recorded against the sequence diagram in the flow's doc (`--update` rewrites it).
  */
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { startCore, type AgentScript, type Core } from "./core";
 import { checkFlow } from "./flow-doc";
@@ -119,6 +120,49 @@ async function attachCoreArtifacts(core: Core, testInfo: TestInfo): Promise<void
     contentType: "application/json",
   });
   await testInfo.attach("core.log", { body: core.log(), contentType: "text/plain" });
+  // The reporter cuts an attachment to one line, so a failing flow prints the core's last lines itself.
+  if (testInfo.status !== testInfo.expectedStatus) {
+    const lines = core.log().split("\n").slice(-80);
+    process.stdout.write(`${lines.map((line) => `core.log| ${line}`).join("\n")}\n`);
+    process.stdout.write(boardDump(core.root));
+  }
   // How long each step of the core's start took: a slow start that passed is read here too (issue #1743).
   await testInfo.attach("core-start.txt", { body: core.startReport(), contentType: "text/plain" });
+}
+
+/**
+ * The board when the flow failed. The core logs almost nothing while it runs, so a stuck flow says why here: a
+ * skip in the Run ledger names why Autopilot left a Story alone.
+ */
+function boardDump(root: string): string {
+  const out: string[] = [];
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path.join(root, "app-data", "flywheel.db"), { readOnly: true });
+    for (const [name, sql] of [
+      ["stories", "SELECT key, state, updated_at FROM stories ORDER BY key"],
+      [
+        "sessions",
+        "SELECT s.key, x.status, x.started_at, x.ended_at FROM sessions x JOIN stories s ON s.id = x.story_id ORDER BY x.started_at",
+      ],
+      [
+        "run_ledger",
+        "SELECT coalesce(s.key, r.subject_type || ':' || r.subject_id) AS subject, r.kind, r.verdict, r.evidence_ref, r.recorded_at FROM run_ledger r LEFT JOIN stories s ON s.id = r.subject_id ORDER BY r.recorded_at, r.id LIMIT 150",
+      ],
+      ["batches", "SELECT * FROM batches"],
+      ["batch_stories", "SELECT * FROM batch_stories"],
+      ["landings", "SELECT * FROM landings"],
+    ] as const) {
+      try {
+        for (const row of db.prepare(sql).all()) out.push(`board| ${name} ${JSON.stringify(row)}`);
+      } catch (e) {
+        out.push(`board| ${name} not read: ${String(e)}`);
+      }
+    }
+  } catch (e) {
+    out.push(`board| the database was not opened: ${String(e)}`);
+  } finally {
+    db?.close();
+  }
+  return `${out.join("\n")}\n`;
 }

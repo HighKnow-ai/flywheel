@@ -118,6 +118,18 @@ fn run_autopilot_tick(app: &AppHandle) {
     crate::commands::emit_notices(app, notices);
 }
 
+/// The retro pass (decision 2103), on the cold tier's cadence: a project is due a pass once a week and
+/// after each Escalation, and the first tick after a missed week runs one pass, not one per week.
+/// Database work only, so the board lock is never held across git or the network.
+fn run_retro_tick(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let notices =
+        flywheel_core::domain::retro::tick(&state.db, &flywheel_core::timestamp::now_rfc3339());
+    crate::commands::emit_notices(app, notices);
+}
+
 /// The desktop's half of a launch: the sidecar port, and the Story's work lock.
 struct AutopilotHost<'a> {
     state: &'a AppState,
@@ -233,6 +245,11 @@ pub fn start_git_truth_scheduler(app: AppHandle) {
         autopilot_period(std::env::var(AUTOPILOT_TICK_MS_VAR).ok().as_deref()),
         move || run_autopilot_tick(&autopilot_app),
     );
+
+    let retro_app = app.clone();
+    spawn_every_from_start("retro", Duration::from_secs(COLD_TICK_SECS), move || {
+        run_retro_tick(&retro_app)
+    });
 
     let fetch_app = app;
     spawn_every(

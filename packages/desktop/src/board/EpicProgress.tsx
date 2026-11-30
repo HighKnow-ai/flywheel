@@ -105,6 +105,11 @@ export function EpicProgress({
               {epic.title}
             </Title>
           </TruncateTip>
+          {epic.research && (
+            <span className="shrink-0 rounded-sm border border-border px-1.5 text-meta text-muted-foreground">
+              Research
+            </span>
+          )}
           {/* Attention is shown in place of the state word (spec §2, issue #124). */}
           <StateBadge
             state={epic.attention ?? epic.state}

@@ -61,6 +61,9 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("permission_requests", TableClass::Runtime),
     // Standing "always allow <pattern>" rules, keyed by (project, tool, pattern).
     ("permission_rules", TableClass::Runtime),
+    // The Conventions found or defaulted for a project, and the Developer's switch on each (#2119); a per-project standing
+    // row like `permission_rules`, so it has the same class.
+    ("project_conventions", TableClass::Runtime),
     // Registered repositories.
     ("projects", TableClass::Infrastructure),
     // Agent-suggested changes awaiting the developer's decision.
@@ -82,6 +85,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("session_notes", TableClass::Runtime),
     // The Run ledger: every verdict, append-only (ADR 47); written by the core.
     ("run_ledger", TableClass::Runtime),
+    // One row per pass of the retro pass: the window of the ledger it read; written by the core.
+    ("retro_passes", TableClass::Runtime),
     // A Story's review: opened by the core at hand-off with what the review is judged on, closed by
     // the developer's Merge or request for changes (`story_merge::merge_story` is human-only).
     ("reviews", TableClass::Runtime),
@@ -96,6 +101,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("mirror_poll", TableClass::Runtime),
     // What the forge holds for each mirrored record, as the last write left it; written by the core.
     ("mirror_synced", TableClass::Runtime),
+    // Each open issue onboarding adopted or skipped, with the reason; written by the core, so a second pass adopts nothing.
+    ("issue_adoptions", TableClass::Runtime),
     // What the forge last said of each issue the mirror read (open or closed); a Story's issue blockers read it.
     ("mirror_issue_states", TableClass::Runtime),
     // Application settings.
@@ -109,6 +116,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("stories", TableClass::Canonical),
     // A Story's Risk lane and where it came from: Shaping's guess, then the landing check's reading of the real diff.
     ("story_lanes", TableClass::Runtime),
+    // The head at which a project with no lane command had a Story's diff read, so the read happens once per hand-off.
+    ("story_lane_reads", TableClass::Runtime),
     // A Story's checklist, written and kept current by its agent through the board tool.
     ("tasks", TableClass::Runtime),
     // The worktree a Story owns.

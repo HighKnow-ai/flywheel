@@ -38,6 +38,7 @@ use crate::domain::acceptance_criterion::criteria_for_story;
 use crate::domain::adr_link::{adr_links_for_project, AdrLinkTarget};
 use crate::domain::check::check_for_criterion;
 use crate::domain::epic::get_epic;
+use crate::domain::foggy_milestone::research_findings;
 use crate::domain::milestone::{get_milestone, milestone_state, roadmap, MilestoneState};
 use crate::domain::proposal::proposals_on_epic;
 use crate::domain::proposal_apply::{NewCriterion, NewStory, RunsAfter};
@@ -625,6 +626,27 @@ pub fn build_milestone_shaping_packet(
             "- {key} {title} ({}). Exit test: {exit}",
             epic_state_words(&state)
         )?;
+    }
+
+    // 3b. A foggy idea's research questions, each with its answer once handed off (decision #2102).
+    let findings = research_findings(conn, &milestone.id)?;
+    if !findings.is_empty() {
+        section(&mut out, "Research questions");
+        out.push_str(
+            "This Milestone came from a foggy idea. Each question below runs as a Quick Story; an answer is \
+             that Story's hand-off. Shape from the answers, and name what is still unknown.\n",
+        );
+        for f in &findings {
+            writeln!(out, "- {} {}", f.key, f.question)?;
+            match &f.answer {
+                Some(answer) => {
+                    for line in answer.lines() {
+                        writeln!(out, "  > {line}")?;
+                    }
+                }
+                None => writeln!(out, "  > no answer yet ({})", f.state.replace('_', " "))?,
+            }
+        }
     }
 
     // 4. ADRs and the glossary, from the project's checkout

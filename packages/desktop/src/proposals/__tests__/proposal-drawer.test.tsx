@@ -527,6 +527,32 @@ describe("Learning-edge Proposals in the triage drawer", () => {
     expect(within(group).queryByText(/^Filed by/)).toBeNull();
   });
 
+  it("show the retro pass's kind and the records each one cites", async () => {
+    const base = learningEdgeCard("p-retro");
+    pending = [
+      {
+        ...base,
+        proposal: {
+          ...base.proposal,
+          payload: {
+            source: "learning_edge",
+            kind: "shaping_constraint",
+            title: "Constrain Shaping: FLY-3 was sent back 3 times",
+            citations: ["FLY-3", "#2119", "run 01HZZZZZZZZZZZZZZZZZZZZZZZ"],
+          },
+        },
+      },
+    ];
+    renderBoardBits();
+    fireEvent.click(await screen.findByRole("button", { name: /^Triage 1 Proposal/ }));
+    const drawer = await screen.findByRole("dialog", { name: /Triage Proposals/ });
+    await within(drawer).findByText("Constrain Shaping: FLY-3 was sent back 3 times");
+    const group = drawer.querySelector<HTMLElement>('[data-group="learning-edge"]')!;
+    expect(within(group).getByText("Shaping constraint")).toBeTruthy();
+    const cited = within(within(group).getByRole("list", { name: "Cited records" })).getAllByRole("listitem");
+    expect(cited.map((li) => li.textContent)).toEqual(["FLY-3", "#2119", "run 01HZZZZZZZZZZZZZZZZZZZZZZZ"]);
+  });
+
   it("say who proposed them in the toast of a decision", async () => {
     pending = [learningEdgeCard("p-learn-1")];
     renderBoardBits();
