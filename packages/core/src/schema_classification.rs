@@ -103,6 +103,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("mirror_synced", TableClass::Runtime),
     // Each open issue onboarding adopted or skipped, with the reason; written by the core, so a second pass adopts nothing.
     ("issue_adoptions", TableClass::Runtime),
+    // Each dry-run report the Developer accepted, with its digest; written by the core.
+    ("onboarding_acceptances", TableClass::Runtime),
     // What the forge last said of each issue the mirror read (open or closed); a Story's issue blockers read it.
     ("mirror_issue_states", TableClass::Runtime),
     // Application settings.

@@ -42,6 +42,7 @@ pub mod issue_mirror_poll;
 pub mod issue_mirror_refs;
 pub mod landing;
 pub mod milestone;
+pub mod onboarding;
 pub mod permission_request;
 pub mod permission_rule;
 pub mod project;

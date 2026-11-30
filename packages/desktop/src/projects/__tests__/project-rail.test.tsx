@@ -831,7 +831,7 @@ describe("ProjectRail's Rename (issue #1762)", () => {
     const trigger = screen.getByRole("button", { name: "Project actions for HighKnow-harness" });
     fireEvent.keyDown(trigger, { key: "Enter" });
     const items = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
-    expect(items).toEqual(["Rename…", "Landing…", "Issue mirror…", "Remove from Flywheel…"]);
+    expect(items).toEqual(["Rename…", "Landing…", "Issue mirror…", "Onboard…", "Remove from Flywheel…"]);
   });
 
   it("opens on the current name, names the key that stays, and keeps Rename off until the name changes", async () => {

@@ -69,6 +69,8 @@ const ROSTER: &[&str] = &[
     "mirror::project_mirror_get",
     "mirror::project_mirror_set",
     "needs_you::needs_you_list",
+    "onboarding::onboarding_accept",
+    "onboarding::onboarding_report",
     "project::project_autopilot_pause",
     "project::project_autopilot_resume",
     "project::project_hide",

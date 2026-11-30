@@ -436,6 +436,7 @@ fn inside_a_scope_autopilot_acts_only_on_the_scoped_epic() {
     for record in [
         Record::Proposal(&other_proposal),
         Record::Round(&other_round),
+        Record::None,
     ] {
         let verdict = may(&scope, &Principal::Autopilot, Act::Shape, record);
         assert!(matches!(verdict, Verdict::Refused(_)), "{record:?}");

@@ -98,6 +98,7 @@ const READ_ONLY: &[&str] = &[
     "milestone_shaping_rounds",
     "milestone_shaping_session",
     "needs_you_list",
+    "onboarding_report",
     "open_command_template",
     "permission_rules_list",
     "project_landing_get",

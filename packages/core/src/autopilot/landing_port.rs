@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::batch::{BatchPlan, BatchStory, Commanded, LandingPort, LandingRead, LaneRead, Opened};
 use crate::check_runner::{login_shell, run_in_shell, ShellOutcome};
-use crate::domain::story_lane::{one_way_path, RiskLane};
+use crate::domain::story_lane::one_way_path;
 use crate::forge::{last_line, Forge, ForgeCli, GateVerdict};
 use crate::git;
 
@@ -262,14 +262,5 @@ fn run_lane_command(repo: &Path, command: &str, line: &str) -> Result<LaneRead, 
 
 /// The last line of `output` that is a JSON object with a `lane` of `contained`, `wide` or `one-way`.
 fn parse_lane(output: &str) -> Option<LaneRead> {
-    output.lines().rev().find_map(|line| {
-        let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-        let lane = RiskLane::parse(value.get("lane")?.as_str()?)?;
-        let rule = value
-            .get("rule")
-            .and_then(|r| r.as_str())
-            .unwrap_or_default()
-            .to_string();
-        Some(LaneRead { lane, rule })
-    })
+    crate::domain::story_lane::parse_lane_output(output).map(|(lane, rule)| LaneRead { lane, rule })
 }

@@ -118,7 +118,10 @@ fn record(
 }
 
 /// Every open issue the forge holds, each once.
-fn open_issues(forge: &dyn IssueForge, target: &MirrorTarget) -> anyhow::Result<Vec<IssueView>> {
+pub fn open_issues(
+    forge: &dyn IssueForge,
+    target: &MirrorTarget,
+) -> anyhow::Result<Vec<IssueView>> {
     let mut all: Vec<IssueView> = Vec::new();
     let mut since: Option<String> = None;
     for _ in 0..MAX_POLL_PAGES * 10 {
@@ -143,6 +146,62 @@ fn open_issues(forge: &dyn IssueForge, target: &MirrorTarget) -> anyhow::Result<
     Ok(all)
 }
 
+/// What adoption would do with one open issue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    Intake,
+    /// An Epic Proposal with one Story for each of `stories` unchecked items.
+    EpicProposal {
+        stories: usize,
+    },
+    Skipped {
+        reason: String,
+    },
+}
+
+/// One issue and what adoption would make of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    pub number: u64,
+    pub title: String,
+    pub plan: Plan,
+}
+
+/// The issues no earlier pass or record stands for, each with what adoption would do. Writes nothing.
+pub fn plan_adoption(
+    conn: &Connection,
+    project_id: &str,
+    issues: &[IssueView],
+) -> anyhow::Result<Vec<Planned>> {
+    let settings = read_settings(conn, project_id)?;
+    let mut planned = Vec::new();
+    for issue in issues {
+        if issue.body.contains("<!-- flywheel:")
+            || adoption_decided(conn, project_id, issue.number)?
+            || has_record(conn, project_id, issue.number)?
+            || already_filed(conn, project_id, issue.number)?
+        {
+            continue;
+        }
+        let plan = if let Some(reason) = not_adopted_reason(&issue.labels) {
+            Plan::Skipped { reason }
+        } else {
+            let tasks = open_tasks(&issue.body).len();
+            if tasks >= 2 && is_trusted_author(&settings, &issue.author) {
+                Plan::EpicProposal { stories: tasks }
+            } else {
+                Plan::Intake
+            }
+        };
+        planned.push(Planned {
+            number: issue.number,
+            title: issue.title.clone(),
+            plan,
+        });
+    }
+    Ok(planned)
+}
+
 /// Adopt the open issues of `project_id` that no earlier pass or record stands for. Returns what this
 /// pass decided, oldest number first.
 pub fn adopt_open_issues(
@@ -152,32 +211,43 @@ pub fn adopt_open_issues(
 ) -> anyhow::Result<Vec<Adoption>> {
     let target = mirror_target(conn, project_id)?
         .context("adoption needs a project with the Issue mirror on and a GitHub repository")?;
+    let issues = open_issues(forge, &target)?;
+    adopt_issues(conn, project_id, &target, &issues)
+}
+
+/// [`adopt_open_issues`] over issues already read from the forge, so the board lock need not be held
+/// while the forge answers.
+pub fn adopt_issues(
+    conn: &Connection,
+    project_id: &str,
+    target: &MirrorTarget,
+    issues: &[IssueView],
+) -> anyhow::Result<Vec<Adoption>> {
     let settings = read_settings(conn, project_id)?;
     let mut done = Vec::new();
-    for issue in open_issues(forge, &target)? {
-        if issue.body.contains("<!-- flywheel:")
-            || adoption_decided(conn, project_id, issue.number)?
-            || has_record(conn, project_id, issue.number)?
-            || already_filed(conn, project_id, issue.number)?
-        {
-            continue;
-        }
-        let outcome = if let Some(reason) = not_adopted_reason(&issue.labels) {
-            record(conn, project_id, issue.number, "skipped", Some(&reason))?;
-            Outcome::Skipped { reason }
-        } else {
-            let tasks = open_tasks(&issue.body);
-            let epic_shaped = tasks.len() >= 2;
-            if epic_shaped && is_trusted_author(&settings, &issue.author) {
-                let epic_id = propose_epic(conn, project_id, &issue, &tasks)?;
+    for planned in plan_adoption(conn, project_id, issues)? {
+        let issue = issues
+            .iter()
+            .find(|i| i.number == planned.number)
+            .context("a planned issue vanished")?;
+        let outcome = match planned.plan {
+            Plan::Skipped { reason } => {
+                record(conn, project_id, issue.number, "skipped", Some(&reason))?;
+                Outcome::Skipped { reason }
+            }
+            Plan::EpicProposal { .. } => {
+                let tasks = open_tasks(&issue.body);
+                let epic_id = propose_epic(conn, project_id, issue, &tasks)?;
                 Outcome::EpicProposal { epic_id }
-            } else {
+            }
+            Plan::Intake => {
+                let epic_shaped = open_tasks(&issue.body).len() >= 2;
                 file_intake(
                     conn,
                     project_id,
-                    &issue_url(&target, issue.number),
+                    &issue_url(target, issue.number),
                     &settings,
-                    &issue,
+                    issue,
                     &format!(
                         "{} opened GitHub issue #{}; onboarding adopted it.",
                         issue.author, issue.number

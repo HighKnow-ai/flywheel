@@ -82,6 +82,20 @@ pub fn with_one_way_rule(
     }
 }
 
+/// The last line of a lane command's output that is a JSON object with a `lane`, and its `rule`.
+pub fn parse_lane_output(output: &str) -> Option<(RiskLane, String)> {
+    output.lines().rev().find_map(|line| {
+        let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
+        let lane = RiskLane::parse(value.get("lane")?.as_str()?)?;
+        let rule = value
+            .get("rule")
+            .and_then(|r| r.as_str())
+            .unwrap_or_default()
+            .to_string();
+        Some((lane, rule))
+    })
+}
+
 /// The longest lane command Flywheel stores.
 pub const LANE_COMMAND_MAX_LEN: usize = 500;
 

@@ -224,9 +224,9 @@ pub fn apply_project_facts(
     Ok(applied)
 }
 
-fn set_adapter(
-    conn: &mut Connection,
-    actor_id: &str,
+/// Whether `config` would change the project's landing mode, landing command, lane command or entry.
+pub fn adapter_differs(
+    conn: &Connection,
     project_id: &str,
     config: &AdapterConfig,
 ) -> anyhow::Result<bool> {
@@ -242,10 +242,18 @@ fn set_adapter(
         command: Some(config.landing.clone()),
         ..before.clone()
     };
-    if before == landing_after
-        && lane_before.as_deref() == Some(config.lane.as_str())
-        && entry_before.as_deref() == Some(config.entry.as_str())
-    {
+    Ok(before != landing_after
+        || lane_before.as_deref() != Some(config.lane.as_str())
+        || entry_before.as_deref() != Some(config.entry.as_str()))
+}
+
+fn set_adapter(
+    conn: &mut Connection,
+    actor_id: &str,
+    project_id: &str,
+    config: &AdapterConfig,
+) -> anyhow::Result<bool> {
+    if !adapter_differs(conn, project_id, config)? {
         return Ok(false);
     }
     let tx = conn.transaction()?;

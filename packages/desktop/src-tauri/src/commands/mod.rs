@@ -25,6 +25,7 @@ pub mod landing;
 pub mod menu;
 pub mod mirror;
 pub mod needs_you;
+pub mod onboarding;
 pub mod project;
 pub mod proposal;
 pub mod review;

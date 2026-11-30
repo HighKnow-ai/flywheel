@@ -1241,6 +1241,50 @@ export async function projectMirrorSet(projectId: string, setting: ProjectMirror
   return invokeCommand<ProjectMirrorDto>("project_mirror_set", { projectId, ...setting });
 }
 
+/** One line of the adapter's self-test (issue #2119) — mirrors `onboarding.rs`'s `SelfTestLine`. */
+export interface OnboardingSelfTestLine {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** The dry-run report of a project's onboarding (issue #2119, decision #2092) — mirrors `OnboardingReport` in the core. */
+export interface OnboardingReportDto {
+  adapter: {
+    state: "absent" | "found" | "refused";
+    refused: string | null;
+    selfTest: OnboardingSelfTestLine[];
+    pending: boolean;
+  };
+  branch: { defaultBranch: string | null; pending: boolean };
+  sandbox: {
+    rows: { session: string; mode: string; tool: string; question: string; gated: string }[];
+    standingRules: number;
+  };
+  conventions: {
+    lines: { title: string; enabled: boolean; pending: boolean }[];
+    adrFolder: string | null;
+    exemptAdrs: number;
+  };
+  hooks: { manager: string; location: string; hooksDir: string | null; storyTitle: string; pending: boolean };
+  work: { key: string; title: string; lane: string; takeable: boolean; refusals: string[] }[];
+  adoption: { number: number; title: string; becomes: string; skipped: boolean }[];
+  issuesNote: string | null;
+  /** Names what Accept would apply; Accept sends it back so only what was shown is applied. */
+  digest: string;
+  nothingNew: boolean;
+}
+
+/** The dry run of a project's onboarding. Writes nothing. Read-only. */
+export async function onboardingReport(projectId: string): Promise<OnboardingReportDto> {
+  return invokeCommand<OnboardingReportDto>("onboarding_report", { projectId });
+}
+
+/** Accept the report whose `digest` the Developer saw. The core applies what that report listed and refuses a report that changed. */
+export async function onboardingAccept(projectId: string, digest: string): Promise<{ summary: string }> {
+  return invokeCommand<{ summary: string }>("onboarding_accept", { projectId, digest });
+}
+
 /** The request a Story waits for, or `null` when it never landed. Read-only. */
 export async function storyLanding(storyId: string): Promise<StoryLandingDto | null> {
   return invokeCommand<StoryLandingDto | null>("story_landing", { storyId });

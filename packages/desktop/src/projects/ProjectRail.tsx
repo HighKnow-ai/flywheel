@@ -42,6 +42,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   BellRing,
+  ClipboardCheck,
   Folder,
   FolderMinus,
   GitPullRequestArrow,
@@ -100,6 +101,7 @@ import { notify } from "@/lib/notify";
 import { RenameProjectDialog } from "./RenameProjectDialog";
 import { LandingSettingsDialog } from "./LandingSettingsDialog";
 import { MirrorSettingsDialog } from "./MirrorSettingsDialog";
+import { OnboardingDialog } from "./OnboardingDialog";
 import { useRegisterProjectFlow, useRegistrationErrorToast } from "./RegisterProjectFlow";
 import { agentCount, lampsFromFleet } from "../shell/AndonStrip";
 import { useUiStore } from "../state/uiStore";
@@ -451,6 +453,7 @@ export function ProjectRail({ projects, currentProjectId, onSelect }: ProjectRai
   const [renaming, setRenaming] = useState<Project | null>(null);
   const [landingFor, setLandingFor] = useState<Project | null>(null);
   const [mirrorFor, setMirrorFor] = useState<Project | null>(null);
+  const [onboarding, setOnboarding] = useState<Project | null>(null);
   const queryClient = useQueryClient();
   const { state: sidebarState } = useSidebar();
   const collapsed = sidebarState === "collapsed";
@@ -729,6 +732,10 @@ export function ProjectRail({ projects, currentProjectId, onSelect }: ProjectRai
                           <GitPullRequestArrow aria-hidden="true" />
                           Issue mirror…
                         </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setOnboarding(project)}>
+                          <ClipboardCheck aria-hidden="true" />
+                          Onboard…
+                        </DropdownMenuItem>
                         <DropdownMenuItem variant="destructive" onSelect={() => setRemoving(project)}>
                           <FolderMinus aria-hidden="true" />
                           Remove from Flywheel…
@@ -781,6 +788,7 @@ export function ProjectRail({ projects, currentProjectId, onSelect }: ProjectRai
       <RenameProjectDialog project={renaming} onClose={() => setRenaming(null)} />
       <LandingSettingsDialog project={landingFor} onClose={() => setLandingFor(null)} />
       <MirrorSettingsDialog project={mirrorFor} onClose={() => setMirrorFor(null)} />
+      <OnboardingDialog project={onboarding} onClose={() => setOnboarding(null)} />
       <ConfirmDestructive
         open={removing !== null}
         onOpenChange={(open) => {

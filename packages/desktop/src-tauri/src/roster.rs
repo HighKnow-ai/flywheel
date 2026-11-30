@@ -30,6 +30,8 @@ macro_rules! command_roster {
             commands::landing::story_landing_refresh,
             commands::mirror::project_mirror_get,
             commands::mirror::project_mirror_set,
+            commands::onboarding::onboarding_report,
+            commands::onboarding::onboarding_accept,
             commands::project::project_restore,
             commands::project::project_autopilot_pause,
             commands::project::project_autopilot_resume,
