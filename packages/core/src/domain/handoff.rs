@@ -613,7 +613,7 @@ pub fn complete_handoff(
         .as_deref()
         .context("a hand-off runs on its session; this plan has none")?;
     let agent = agent_actor_id(conn)?;
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     let summary = create_summary_in_tx(
         &tx,
         session_id,

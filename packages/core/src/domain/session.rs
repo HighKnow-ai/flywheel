@@ -212,7 +212,7 @@ pub fn start_shaping_session(
     let run_id = new_id();
     let log_path = session_log_path(&run_id)?.to_string_lossy().into_owned();
 
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     tx.query_row(
         "SELECT 1 FROM actors WHERE id = ?1",
         params![human_actor_id],
@@ -415,7 +415,7 @@ pub fn start_session(
     let run_id = new_id();
     let log_path = session_log_path(&run_id)?.to_string_lossy().into_owned();
 
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
 
     tx.query_row(
         "SELECT 1 FROM actors WHERE id = ?1",
@@ -568,7 +568,7 @@ pub fn close_session(
         SessionStatus::Failed => EndingReason::Crash,
         SessionStatus::Running | SessionStatus::Blocked => EndingReason::Unknown,
     };
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     close_session_in_tx(&tx, run_id, status, ending, cost_usd, tokens_in, tokens_out)?;
     tx.commit()
         .context("failed to commit close_session transaction")?;
@@ -591,7 +591,7 @@ pub fn record_lock_exhaustion(
     actor_id: &str,
 ) -> anyhow::Result<()> {
     let now = now_rfc3339();
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
 
     let Some(SessionSubject {
         project_id,
@@ -682,18 +682,33 @@ pub fn apply_session_closed(
         .and_then(|r| r.get("outputTokens"))
         .and_then(serde_json::Value::as_i64);
 
-    /// `(status, cost_usd, tokens_in, tokens_out)` of the sessions row.
-    type SessionTotals = (String, Option<f64>, Option<i64>, Option<i64>);
+    let num_turns = result
+        .and_then(|r| r.get("numTurns"))
+        .and_then(serde_json::Value::as_i64)
+        .filter(|n| *n >= 0);
+    let duration_ms = result
+        .and_then(|r| r.get("durationMs"))
+        .and_then(serde_json::Value::as_i64)
+        .filter(|n| *n >= 0);
+
+    /// `(status, cost_usd, tokens_in, tokens_out, duration_ms)` of the sessions row.
+    type SessionTotals = (String, Option<f64>, Option<i64>, Option<i64>, Option<i64>);
     let existing: Option<SessionTotals> = conn
         .query_row(
-            "SELECT status, cost_usd, tokens_in, tokens_out FROM sessions WHERE id = ?1",
+            "SELECT status, cost_usd, tokens_in, tokens_out, duration_ms FROM sessions WHERE id = ?1",
             params![run_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         )
         .optional()
         .context("failed to read the sessions row before applying session_closed")?;
 
-    let Some((current_status, current_cost, current_tokens_in, current_tokens_out)) = existing
+    let Some((
+        current_status,
+        current_cost,
+        current_tokens_in,
+        current_tokens_out,
+        current_duration,
+    )) = existing
     else {
         return Ok(SessionClosedOutcome::UnknownRun);
     };
@@ -708,18 +723,29 @@ pub fn apply_session_closed(
         let backfill_tokens_in = current_tokens_in.is_none() && tokens_in.is_some();
         let backfill_tokens_out = current_tokens_out.is_none() && tokens_out.is_some();
 
-        if !backfill_cost && !backfill_tokens_in && !backfill_tokens_out {
+        let backfill_duration = current_duration.is_none() && duration_ms.is_some();
+
+        if !backfill_cost && !backfill_tokens_in && !backfill_tokens_out && !backfill_duration {
             return Ok(SessionClosedOutcome::AlreadyTerminal);
         }
 
-        let tx = conn.transaction()?;
+        let tx = crate::domain::write_transaction(conn)?;
         tx.execute(
             "UPDATE sessions SET
                 cost_usd = COALESCE(cost_usd, ?1),
                 tokens_in = COALESCE(tokens_in, ?2),
-                tokens_out = COALESCE(tokens_out, ?3)
+                tokens_out = COALESCE(tokens_out, ?3),
+                num_turns = COALESCE(num_turns, ?5),
+                duration_ms = COALESCE(duration_ms, ?6)
              WHERE id = ?4",
-            params![cost_usd, tokens_in, tokens_out, run_id],
+            params![
+                cost_usd,
+                tokens_in,
+                tokens_out,
+                run_id,
+                num_turns,
+                duration_ms
+            ],
         )
         .context("failed to backfill terminal session figures")?;
         crate::domain::story_spend::record_session_spend(&tx, run_id)?;
@@ -730,7 +756,7 @@ pub fn apply_session_closed(
 
     // ONE transaction covering both the status write and the fallback-summary presence check
     // (T-04-07), so a session is never terminal without a summary.
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
 
     // The hand-off moves the Story to In review while its session is still alive; a session that
     // exits after it handed off, not one that stopped.
@@ -747,6 +773,11 @@ pub fn apply_session_closed(
     let ending = classify_session_closed(event, last_message.as_ref(), handed_off);
 
     close_session_in_tx(&tx, run_id, status, ending, cost_usd, tokens_in, tokens_out)?;
+    tx.execute(
+        "UPDATE sessions SET num_turns = ?1, duration_ms = ?2 WHERE id = ?3",
+        params![num_turns, duration_ms, run_id],
+    )
+    .context("failed to store the session's duration")?;
     write_stub_if_missing(&tx, run_id, ending.words())?;
 
     tx.commit()
@@ -883,7 +914,7 @@ pub fn interrupt_session(
     session_id: &str,
     actor_id: &str,
 ) -> anyhow::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     interrupt_session_in_tx(&tx, session_id, actor_id)?;
     tx.commit()
         .context("failed to commit interrupt_session transaction")?;
@@ -903,7 +934,7 @@ pub fn mark_abandoned(
     reason: Option<&str>,
 ) -> anyhow::Result<bool> {
     let now = now_rfc3339();
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
 
     let existing = session_subject(&tx, run_id)
         .context("failed to read the sessions row before marking it abandoned")?;

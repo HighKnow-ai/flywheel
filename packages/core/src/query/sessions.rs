@@ -42,10 +42,14 @@ pub struct RunRow {
     pub acknowledged_at: Option<String>,
     /// How the session ended (`sessions.ending_reason`, docs/mvp-spec.md §4.5); `None` while live.
     pub ending_reason: Option<String>,
+    /// The backend's own `num_turns` and `duration_ms` for the session; `None` until it ends, or
+    /// when the backend reported none.
+    pub num_turns: Option<i64>,
+    pub duration_ms: Option<i64>,
 }
 
 const RUNS_FOR_STORY_SQL: &str = "SELECT id, story_id, status, started_at, ended_at, cost_usd, \
-    tokens_in, tokens_out, external_session_id, acknowledged_at, ending_reason FROM sessions WHERE story_id = ?1 \
+    tokens_in, tokens_out, external_session_id, acknowledged_at, ending_reason, num_turns, duration_ms FROM sessions WHERE story_id = ?1 \
     ORDER BY started_at DESC, id DESC LIMIT ?2 OFFSET ?3";
 
 fn row_to_run(row: &rusqlite::Row) -> rusqlite::Result<RunRow> {
@@ -61,6 +65,8 @@ fn row_to_run(row: &rusqlite::Row) -> rusqlite::Result<RunRow> {
         external_session_id: row.get(8)?,
         acknowledged_at: row.get(9)?,
         ending_reason: row.get(10)?,
+        num_turns: row.get(11)?,
+        duration_ms: row.get(12)?,
     })
 }
 
@@ -83,7 +89,7 @@ pub fn runs_for_story(
 }
 
 const RUN_BY_ID_SQL: &str = "SELECT id, story_id, status, started_at, ended_at, cost_usd, \
-    tokens_in, tokens_out, external_session_id, acknowledged_at, ending_reason FROM sessions WHERE id = ?1";
+    tokens_in, tokens_out, external_session_id, acknowledged_at, ending_reason, num_turns, duration_ms FROM sessions WHERE id = ?1";
 
 /// One session's stored row, or `None` for an unknown id. The session view reads its status, times
 /// and ending reason from here (issue #110), so a finished session never reads as live.

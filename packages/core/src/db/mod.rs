@@ -69,6 +69,8 @@ fn migration_source_list() -> Vec<&'static str> {
         include_str!("migrations/0041_shaping_assumptions.sql"),
         include_str!("migrations/0042_onboarding.sql"),
         include_str!("migrations/0043_story_size.sql"),
+        include_str!("migrations/0044_session_duration.sql"),
+        include_str!("migrations/0045_shaping_lane_asked.sql"),
     ]
 }
 

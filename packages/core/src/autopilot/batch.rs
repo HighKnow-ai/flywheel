@@ -16,6 +16,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::apply::record_skip;
 use crate::domain::acceptance_criterion::{accept_criterion, criteria_for_story};
 use crate::domain::authority::{require, Act, Record, AUTOPILOT_ACTOR_ID};
+use crate::domain::issue_mirror_refs::landing_refs;
 use crate::domain::landing::{read_settings, route_for, LandingMode, Route};
 use crate::domain::run_ledger::{append_run, handed_off_head, NewRun, RunKind, Subject};
 use crate::domain::story::{get_story, set_story_state_in_tx, Story, StoryState};
@@ -427,6 +428,24 @@ fn admit_story(conn: &mut Connection, story_id: &str, solo: bool) -> Result<Batc
     })
 }
 
+fn request_body(
+    conn: &Connection,
+    project_id: &str,
+    stories: &[BatchStory],
+) -> anyhow::Result<String> {
+    let ids: Vec<&str> = stories.iter().map(|s| s.id.as_str()).collect();
+    let mut lines: Vec<String> = stories
+        .iter()
+        .map(|s| format!("- {}: {}", s.key, s.title))
+        .collect();
+    let refs = landing_refs(conn, project_id, &ids)?;
+    if !refs.is_empty() {
+        lines.push(String::new());
+        lines.extend(refs);
+    }
+    Ok(lines.join("\n"))
+}
+
 fn land(
     conn: &mut Connection,
     port: &mut dyn LandingPort,
@@ -455,11 +474,7 @@ fn land(
         base,
         landing_branch: format!("flywheel/batch-{}", batch_id.to_ascii_lowercase()),
         title: format!("Batch: {}", keys.join(", ")),
-        body: stories
-            .iter()
-            .map(|s| format!("- {}: {}", s.key, s.title))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        body: request_body(conn, project_id, stories).map_err(e_string)?,
         method: settings.method.clone(),
         stories: stories.to_vec(),
     };

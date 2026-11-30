@@ -346,6 +346,46 @@ fn a_guess_never_replaces_a_landing_reading_and_a_refused_read_leaves_no_guess()
 }
 
 #[test]
+fn a_refused_read_is_asked_again_only_when_the_story_text_changes() {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, human, project, _repo) = seeded_git_project();
+        set_lane_command(&mut conn, &human, &project.id, Some("hk adapter lane")).unwrap();
+        let story = shaping_story(&mut conn, &project.id, &human, "Touch infra/a.tf");
+        let db = Mutex::new(conn);
+        let port = Port::default();
+        *port.answer.lock().unwrap() = Some(Err("the command takes no paths".to_string()));
+
+        tick(&db, &port, &Limits::default(), now());
+        tick(&db, &port, &Limits::default(), now());
+        assert_eq!(
+            port.paths_asked.lock().unwrap().len(),
+            1,
+            "a second pass asks nothing"
+        );
+
+        db.lock()
+            .unwrap()
+            .execute(
+                "UPDATE stories SET description = 'Touch infra/b.tf' WHERE id = ?1",
+                [&story.id],
+            )
+            .unwrap();
+        tick(&db, &port, &Limits::default(), now());
+        tick(&db, &port, &Limits::default(), now());
+
+        assert_eq!(
+            *port.paths_asked.lock().unwrap().last().unwrap(),
+            ["infra/b.tf".to_string()]
+        );
+        assert_eq!(
+            port.paths_asked.lock().unwrap().len(),
+            2,
+            "a changed text asks once more"
+        );
+    });
+}
+
+#[test]
 fn a_project_with_no_lane_command_gets_no_guess() {
     with_scratch_worktree_root(|_| {
         let (mut conn, human, project, _repo) = seeded_git_project();

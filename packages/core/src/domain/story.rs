@@ -382,7 +382,7 @@ pub fn set_story_state(
     story_id: &str,
     to: StoryState,
 ) -> anyhow::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     set_story_state_in_tx(&tx, actor_id, story_id, to)?;
     tx.commit().context("failed to commit set_story_state")?;
     Ok(())
@@ -414,11 +414,7 @@ pub(crate) fn set_story_state_in_tx(
         require(tx, actor_id, act, Record::Story(story_id))?;
     }
 
-    tx.execute(
-        "UPDATE stories SET state = ?1, updated_at = ?2 WHERE id = ?3",
-        params![to.as_str(), now, story_id],
-    )
-    .context("failed to write the Story state")?;
+    write_state(tx, story_id, to, &now)?;
     if (from, to) == (StoryState::InReview, StoryState::Running) {
         // In review -> Running is the developer's request for changes: it closes the open review, so
         // the next hand-off opens a fresh one.
@@ -448,6 +444,58 @@ pub(crate) fn set_story_state_in_tx(
         }),
         &now,
     )?;
+    Ok(())
+}
+
+/// The one write of `stories.state`. Its callers check the move and record its event.
+fn write_state(tx: &Transaction, story_id: &str, to: StoryState, now: &str) -> anyhow::Result<()> {
+    tx.execute(
+        "UPDATE stories SET state = ?1, updated_at = ?2 WHERE id = ?3",
+        params![to.as_str(), now, story_id],
+    )
+    .context("failed to write the Story state")?;
+    Ok(())
+}
+
+/// Put a Story that a failed Start moved to Running back to Ready, with the event that says why.
+/// A Story that is no longer Running is left alone.
+pub fn undo_start(
+    conn: &mut Connection,
+    actor_id: &str,
+    story_id: &str,
+    why: &str,
+) -> anyhow::Result<()> {
+    let tx = crate::domain::write_transaction(conn)?;
+    let (project_id, epic_id, state): (String, String, String) = tx
+        .query_row(
+            "SELECT project_id, epic_id, state FROM stories WHERE id = ?1",
+            params![story_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .with_context(|| format!("Story {story_id:?} not found"))?;
+    if state != StoryState::Running.as_str() {
+        return Ok(());
+    }
+    let now = now();
+    write_state(&tx, story_id, StoryState::Ready, &now)?;
+    record_event(
+        &tx,
+        &project_id,
+        "story",
+        story_id,
+        EventScope {
+            story_id: Some(story_id),
+            epic_id: Some(&epic_id),
+        },
+        actor_id,
+        "story.state_changed",
+        &serde_json::json!({
+            "field": "state", "before": "running", "after": "ready",
+            "label": format!("The Start failed, so the Story went back to Ready: {why}"),
+        }),
+        &now,
+    )?;
+    tx.commit().context("failed to commit undo_start")?;
     Ok(())
 }
 

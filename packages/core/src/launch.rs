@@ -55,8 +55,8 @@ pub trait LaunchPort {
 }
 
 /// Launch a session on `story_id`. The caller holds the Story's work lock and passes a connection
-/// that is not the board mutex's. The Story moves to Running only once the spawn request went out:
-/// a launch that fails leaves it as it was, its session `failed` and its worktree in place.
+/// that is not the board mutex's. A Start moves the Story to Running before the spawn request goes
+/// out: a launch that fails puts it back to Ready, its session `failed` and its worktree in place.
 pub fn launch(
     conn: &mut Connection,
     port: &mut impl LaunchPort,
@@ -116,16 +116,16 @@ fn launch_attended(
     let instruction = entry_rule(conn, story_id, intent)?;
     port.find_claude()?;
     let human = crate::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
-    let outcome = launch_session_in(
+    let outcome = launch_story_session(
         conn,
         port,
         story_id,
-        SessionKind::Story,
+        intent,
         instruction,
         &human,
         Mode::Attended,
     )?;
-    finish_launch(conn, story_id, intent, &human)?;
+    clear_parking(conn, story_id, &human)?;
     Ok(Launched(outcome))
 }
 
@@ -153,35 +153,64 @@ fn launch_unattended(
     };
     let instruction = entry_rule(conn, story_id, intent)?;
     port.find_claude()?;
-    let outcome = launch_session_in(
+    let outcome = launch_story_session(
+        conn,
+        port,
+        story_id,
+        intent,
+        instruction,
+        AUTOPILOT_ACTOR_ID,
+        Mode::Unattended,
+    )?;
+    clear_parking(conn, story_id, AUTOPILOT_ACTOR_ID)?;
+    record_launched(conn, story_id, &outcome.run_id, &grant_id).map_err(|e| e.to_string())?;
+    Ok(Launched(outcome))
+}
+
+/// The session row, the Story's move to Running for a Start, then the spawn request, in that order:
+/// a session that hands off at once finds its Story Running. A spawn that fails puts the Story back
+/// to Ready, with an event, and leaves its session `failed`.
+fn launch_story_session(
+    conn: &mut Connection,
+    port: &mut impl LaunchPort,
+    story_id: &str,
+    intent: Intent<'_>,
+    instruction: &str,
+    actor_id: &str,
+    mode: Mode,
+) -> Result<StartRunOutcome, String> {
+    let PreparedLaunch {
+        outcome,
+        repo_path,
+        env,
+    } = prepare_launch_in(
         conn,
         port,
         story_id,
         SessionKind::Story,
         instruction,
-        AUTOPILOT_ACTOR_ID,
-        Mode::Unattended,
+        actor_id,
+        mode,
     )?;
-    finish_launch(conn, story_id, intent, AUTOPILOT_ACTOR_ID)?;
-    record_launched(conn, story_id, &outcome.run_id, &grant_id).map_err(|e| e.to_string())?;
-    Ok(Launched(outcome))
+    let starting = matches!(intent, Intent::Start { .. });
+    if starting {
+        crate::domain::story::set_story_state(conn, actor_id, story_id, StoryState::Running)
+            .map_err(|e| fail_launch(conn, &outcome.run_id, e.to_string()))?;
+    }
+    if let Err(why) = spawn_prepared_run(conn, port, &outcome, env, SessionKind::Story, &repo_path)
+    {
+        if starting {
+            crate::domain::story::undo_start(conn, actor_id, story_id, &why)
+                .map_err(|e| format!("{why}; the Story could not go back to Ready: {e}"))?;
+        }
+        return Err(why);
+    }
+    Ok(outcome)
 }
 
-/// After the spawn went out: a Start moves the Story to Running, and a session on a Parked Story
-/// ends its parking. `actor_id` is who launched.
-fn finish_launch(
-    conn: &mut Connection,
-    story_id: &str,
-    intent: Intent<'_>,
-    actor_id: &str,
-) -> Result<(), String> {
-    if matches!(intent, Intent::Start { .. }) {
-        crate::domain::story::set_story_state(conn, actor_id, story_id, StoryState::Running)
-            .map_err(|e| {
-                format!("the session started, but the Story could not move to Running: {e}")
-            })?;
-    }
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+/// After the spawn went out: a session on a Parked Story ends its parking. `actor_id` is who launched.
+fn clear_parking(conn: &mut Connection, story_id: &str, actor_id: &str) -> Result<(), String> {
+    let tx = crate::domain::write_transaction(conn).map_err(|e| e.to_string())?;
     crate::domain::session_policy::clear_parked_in_tx(&tx, story_id, actor_id)
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())
@@ -193,7 +222,7 @@ fn record_launched(
     run_id: &str,
     grant_id: &str,
 ) -> anyhow::Result<()> {
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     let (project_id, epic_id): (String, String) = tx.query_row(
         "SELECT project_id, epic_id FROM stories WHERE id = ?1",
         rusqlite::params![story_id],

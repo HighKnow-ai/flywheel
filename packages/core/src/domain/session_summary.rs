@@ -117,7 +117,7 @@ pub fn create_summary(
     decisions: &str,
 ) -> anyhow::Result<SessionSummary> {
     let now = crate::domain::now();
-    let tx = conn.transaction()?;
+    let tx = crate::domain::write_transaction(conn)?;
     let summary = insert_summary_row(
         &tx,
         session_id,

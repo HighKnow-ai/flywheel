@@ -25,6 +25,7 @@ use crate::domain::session_policy::parked_reason;
 use crate::domain::shape_check::{
     shape_check, shape_input_for_story, story_size, ShapeCheck, ShapeRefusal,
 };
+use crate::domain::stage::close_open_stages_of_epic_in_tx;
 use crate::domain::story::{set_story_state_in_tx, stories_in_epic, StoryState};
 use crate::domain::story_lane::{story_lane, LaneSource};
 use crate::domain::story_spend::{approve_caps_in_tx, story_spend};
@@ -648,6 +649,7 @@ pub fn accept_epic_proposal(
         serde_json::json!({ "label": format!("Accepted Epic {key}") }),
     )?;
     let grant = grant_epic_in_tx(&tx, actor_id, epic_id)?;
+    close_open_stages_of_epic_in_tx(&tx, actor_id, epic_id)?;
     let mut ready_story_ids = Vec::new();
     let mut shaping_story_ids = Vec::new();
     for story in &stories {

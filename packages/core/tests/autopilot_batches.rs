@@ -39,6 +39,7 @@ struct FakePort {
     remote: Option<String>,
     read: Arc<Mutex<Option<LandingRead>>>,
     refuse_open: bool,
+    bodies: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakePort {
@@ -79,6 +80,7 @@ impl LandingPort for FakePort {
     }
 
     fn open_request(&mut self, forge: Forge, plan: &BatchPlan) -> Result<Opened, String> {
+        self.bodies.lock().unwrap().push(plan.body.clone());
         self.calls.lock().unwrap().push(format!(
             "open_request {} {} stories {}",
             forge.as_str(),
@@ -625,5 +627,59 @@ fn the_landing_branch_has_the_stories_merged_onto_the_base_in_order() {
                 &["cat-file", "-e", &format!("flywheel/batch-x:file-{i}.txt")],
             );
         }
+    });
+}
+
+fn mirror(b: &Board, on: bool, issues: &[Option<u64>]) {
+    b.conn
+        .execute(
+            "UPDATE projects SET mirror_enabled = ?1 WHERE id = ?2",
+            rusqlite::params![on, b.project_id],
+        )
+        .unwrap();
+    for (story, issue) in b.stories.iter().zip(issues) {
+        b.conn
+            .execute(
+                "UPDATE stories SET issue_number = ?1 WHERE id = ?2",
+                rusqlite::params![issue.map(|n| n as i64), story.id],
+            )
+            .unwrap();
+    }
+}
+
+fn refs_in_body(b: &mut Board) -> Vec<String> {
+    let mut port = FakePort::github();
+    b.land(&mut port);
+    let body = port.bodies.lock().unwrap()[0].clone();
+    body.lines()
+        .filter(|l| l.starts_with("Refs "))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn a_batch_of_two_mirrored_stories_carries_one_refs_line_each_in_story_order() {
+    with_scratch_worktree_root(|_| {
+        let mut b = board(2);
+        mirror(&b, true, &[Some(41), Some(7)]);
+        assert_eq!(refs_in_body(&mut b), ["Refs #41", "Refs #7"]);
+    });
+}
+
+#[test]
+fn a_project_with_no_mirror_adds_no_refs_line() {
+    with_scratch_worktree_root(|_| {
+        let mut b = board(2);
+        mirror(&b, false, &[Some(41), Some(7)]);
+        assert!(refs_in_body(&mut b).is_empty());
+    });
+}
+
+#[test]
+fn a_story_with_no_issue_adds_no_refs_line() {
+    with_scratch_worktree_root(|_| {
+        let mut b = board(2);
+        mirror(&b, true, &[None, Some(7)]);
+        assert_eq!(refs_in_body(&mut b), ["Refs #7"]);
     });
 }

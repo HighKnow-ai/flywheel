@@ -3,7 +3,7 @@
 //! each citing the records it rests on. A Proposal is a suggestion the Developer decides in Triage;
 //! the pass writes nothing else to the board and never decides one.
 //!
-//! The first version is deterministic: no model is called. Eight signals are read, and each one that
+//! The first version is deterministic: no model is called. Nine signals are read, and each one that
 //! passes its threshold becomes one candidate:
 //!
 //! | Signal | Group by | Needs | Proposes |
@@ -16,6 +16,7 @@
 //! | Stories Parked | reason | 1 | a navigation pointer |
 //! | Rate-limit holds | limit type | 1 | a Shaping constraint |
 //! | Convention findings | Convention | 1 | a lint rule |
+//! | Story sizes that took out of order | size pair | 3 | a Shaping constraint |
 //!
 //! Candidates are ranked by the rows behind them, then by the newest row, then by signature. A
 //! signal with a pending Proposal is passed over, and one with a decided Proposal counts only the
@@ -26,6 +27,10 @@
 //! (the first time at once, then a week after the last weekly pass; a missed week is one pass, not
 //! one per week) and once for each Escalation raised after the last pass's reading, which is the
 //! Story's third Correction. Weekly passes file as the system actor, Escalation passes as Autopilot.
+
+mod calibration;
+
+pub use calibration::MIN_STORIES_PER_SIZE;
 
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -475,6 +480,7 @@ fn read_signals(
 
     out.extend(parked(tx, project_id, from, until)?);
     out.extend(rate_limit_holds(tx, project_id, from, until)?);
+    out.extend(calibration::size_calibration(tx, project_id, until)?);
     Ok(out)
 }
 

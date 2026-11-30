@@ -382,10 +382,16 @@ interface ClaudeStreamUsage {
   output_tokens?: number;
 }
 
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 interface ClaudeStreamResult {
   type: "result";
   subtype: string;
   total_cost_usd?: number;
+  num_turns?: number;
+  duration_ms?: number;
   session_id?: string;
   usage?: ClaudeStreamUsage;
   /** G-05-6: the wire's own boolean flag naming this result line an error termination. Measured
@@ -776,6 +782,8 @@ export function normaliseStreamEvent(
       sessionId: result.session_id,
       ...(inputTokens !== undefined ? { inputTokens } : {}),
       ...(outputTokens !== undefined ? { outputTokens } : {}),
+      ...(isCount(result.num_turns) ? { numTurns: result.num_turns } : {}),
+      ...(isCount(result.duration_ms) ? { durationMs: result.duration_ms } : {}),
       // G-05-6: spread only when the wire's own error flag is strictly a boolean, so a literal
       // `false` is carried as `false` (a real reading, never dropped as falsy) and a missing or
       // malformed value omits the key entirely.
@@ -888,6 +896,8 @@ export function emitStreamEvents(
         sessionId: normalised.sessionId,
         inputTokens: normalised.inputTokens,
         outputTokens: normalised.outputTokens,
+        ...(normalised.numTurns !== undefined ? { numTurns: normalised.numTurns } : {}),
+        ...(normalised.durationMs !== undefined ? { durationMs: normalised.durationMs } : {}),
         // Issue #54: what the core reads the session's ending label from.
         ...(normalised.isError !== undefined ? { isError: normalised.isError } : {}),
         ...(normalised.terminalReason !== undefined ? { terminalReason: normalised.terminalReason } : {}),

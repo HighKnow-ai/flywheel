@@ -32,10 +32,11 @@ Shaping needs the Developer at every Stage, so Autopilot gets little Ready work.
 
 ## Known deviations
 
-- Accept does not close the Epic's open Stages yet. (#2117)
+None.
 
 ## Enforced by
 
 - `packages/core/tests/unattended_shaping.rs` `an_epic_shaped_unattended_with_two_two_way_questions_ends_in_a_proposal_listing_both_as_assumptions` `a_one_way_question_stops_at_a_round_and_no_proposal_exists_until_the_developer_answers_it` `an_epic_not_handed_over_is_untouched_by_the_tick_and_refuses_autopilot` `a_withdrawn_hand_over_starts_no_session_and_only_the_developer_withdraws_it` `inside_a_scope_autopilot_acts_only_on_the_scoped_epic` `autopilot_never_closes_the_last_stage_even_inside_the_scope` `autopilot_acts_on_no_record_outside_a_scope`
 - `packages/core/tests/table_classification.rs` `every_table_in_the_database_is_classified_and_every_classification_exists`
 - `packages/desktop/src/shaping/__tests__/epic-proposal.test.tsx` `lists each assumption Shaping made, with its answer and reason, before the Stories`
+- `packages/core/tests/epic_proposal.rs` `accept_closes_the_epics_open_stages_in_its_transaction_with_events`

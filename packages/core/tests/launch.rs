@@ -13,6 +13,7 @@ use std::collections::HashMap;
 
 use common::{new_story, seeded_git_project, with_scratch_worktree_root};
 use flywheel_core::domain::authority::{grant_epic, withdraw_grant, AUTOPILOT_ACTOR_ID};
+use flywheel_core::domain::handoff::plan_handoff;
 use flywheel_core::domain::session::{close_session, SessionStatus};
 use flywheel_core::domain::story::{get_story, set_story_state, StoryState};
 use flywheel_core::launch::{launch, Intent, LaunchPort, Launched, Mode, Refused};
@@ -223,5 +224,144 @@ fn an_unattended_start_is_autopilots_and_records_its_grant() {
                 .all(|(who, _, _)| who == AUTOPILOT_ACTOR_ID),
             "the Start is Autopilot's, never the Developer's: {rows:?}"
         );
+    });
+}
+
+/// A spawner whose agent hands off the moment the request arrives, on its own connection.
+struct HandsOffAtOnce {
+    db_path: std::path::PathBuf,
+    handoff: Option<Result<(), String>>,
+}
+
+impl LaunchPort for HandsOffAtOnce {
+    fn find_claude(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn resolve_env(
+        &mut self,
+        _conn: &Connection,
+        _project_id: &str,
+    ) -> anyhow::Result<HashMap<String, String>> {
+        Ok(HashMap::new())
+    }
+
+    fn merge_shim(
+        &mut self,
+        _env: &mut HashMap<String, String>,
+        _run_id: &str,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn send(&mut self, _repo_path: &str, request: &serde_json::Value) -> Result<(), String> {
+        let agent = Connection::open(&self.db_path).unwrap();
+        let run_id = request["runId"].as_str().unwrap();
+        self.handoff = Some(
+            plan_handoff(&agent, run_id, &[])
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+        );
+        Ok(())
+    }
+}
+
+fn hand_off_at_once(mode: Mode) {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, actor, project, _repo) = seeded_git_project();
+        let story = new_story(&mut conn, &project.id, &actor, "Fast agent");
+        set_story_state(&mut conn, &actor, &story.id, StoryState::Ready).unwrap();
+        grant_epic(&mut conn, &actor, &story.epic_id).unwrap();
+        let mut port = HandsOffAtOnce {
+            db_path: conn.path().unwrap().into(),
+            handoff: None,
+        };
+
+        launch(
+            &mut conn,
+            &mut port,
+            &story.id,
+            Intent::Start { instruction: "" },
+            mode,
+        )
+        .expect("the Start goes out");
+
+        let handoff = port.handoff.expect("the spawn request was sent");
+        let refusal = handoff.expect_err("the checklist is empty, so the plan stops there");
+        assert!(
+            !refusal.contains("only a Running Story hands off"),
+            "{refusal}"
+        );
+    });
+}
+
+#[test]
+fn an_attended_session_that_hands_off_at_once_finds_its_story_running() {
+    hand_off_at_once(Mode::Attended);
+}
+
+#[test]
+fn an_unattended_session_that_hands_off_at_once_finds_its_story_running() {
+    hand_off_at_once(Mode::Unattended);
+}
+
+struct RefusesSpawn;
+
+impl LaunchPort for RefusesSpawn {
+    fn find_claude(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn resolve_env(
+        &mut self,
+        _conn: &Connection,
+        _project_id: &str,
+    ) -> anyhow::Result<HashMap<String, String>> {
+        Ok(HashMap::new())
+    }
+
+    fn merge_shim(
+        &mut self,
+        _env: &mut HashMap<String, String>,
+        _run_id: &str,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn send(&mut self, _repo_path: &str, _request: &serde_json::Value) -> Result<(), String> {
+        Err("the sidecar is down".to_string())
+    }
+}
+
+#[test]
+fn a_failed_spawn_puts_the_story_back_to_ready_with_an_event() {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, actor, project, _repo) = seeded_git_project();
+        let story = new_story(&mut conn, &project.id, &actor, "No sidecar");
+        set_story_state(&mut conn, &actor, &story.id, StoryState::Ready).unwrap();
+
+        let Refused(why) = launch(
+            &mut conn,
+            &mut RefusesSpawn,
+            &story.id,
+            Intent::Start { instruction: "" },
+            Mode::Attended,
+        )
+        .expect_err("the spawn failed");
+
+        assert_eq!(why, "the sidecar is down");
+        assert_eq!(state_of(&conn, &story.id), "ready");
+        let (failed, undone): (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM sessions WHERE story_id = ?1 AND status = 'failed'),
+                        (SELECT COUNT(*) FROM events WHERE story_id = ?1
+                           AND event_type = 'story.state_changed'
+                           AND json_extract(payload, '$.before') = 'running'
+                           AND json_extract(payload, '$.after') = 'ready')",
+                [&story.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((failed, undone), (1, 1));
     });
 }

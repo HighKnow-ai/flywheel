@@ -151,6 +151,13 @@ pub(crate) fn allocate_key(tx: &Transaction, project_id: &str) -> anyhow::Result
     .with_context(|| format!("failed to allocate the next key for project {project_id:?}"))
 }
 
+/// A write transaction that takes the write lock at once, so that `busy_timeout` makes it wait. A
+/// deferred transaction that reads first fails with SQLITE_BUSY, with no wait, when another
+/// connection commits between its read and its first write.
+pub fn write_transaction(conn: &mut rusqlite::Connection) -> rusqlite::Result<Transaction<'_>> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+}
+
 /// The current time as the RFC 3339 text every timestamp column holds.
 pub(crate) fn now() -> String {
     crate::timestamp::now_rfc3339()

@@ -122,6 +122,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = &[
     ("story_lanes", TableClass::Runtime),
     // The head at which a project with no lane command had a Story's diff read, so the read happens once per hand-off.
     ("story_lane_reads", TableClass::Runtime),
+    // The Story text at which the lane command could not classify its paths, so it is asked again only when the text changes.
+    ("shaping_lane_asked", TableClass::Runtime),
     // A Story's checklist, written and kept current by its agent through the board tool.
     ("tasks", TableClass::Runtime),
     // The worktree a Story owns.

@@ -20,6 +20,7 @@ use crate::domain::shape_check::{shape_check, shape_input_for_story, ShapeCheck,
 use crate::domain::story::StoryState;
 use crate::domain::story_blockers::start_blocker;
 use crate::domain::story_lane::{effective_lane, lane_settled};
+use crate::domain::story_spend::remaining;
 use crate::timestamp::parse_rfc3339;
 
 /// Whether any Epic holds a live grant. With none, a tick has nothing to plan.
@@ -245,7 +246,7 @@ fn shape_refusal(
     })
 }
 
-/// What stops a start of the Story now: escalated, parked, or blocked.
+/// What stops a start of the Story now: escalated, parked, a spent spend cap, or blocked.
 fn start_obstacle(conn: &Connection, story_id: &str) -> anyhow::Result<Option<String>> {
     let corrections = correction_count(conn, story_id)?;
     if corrections >= ESCALATION_CORRECTIONS {
@@ -253,10 +254,13 @@ fn start_obstacle(conn: &Connection, story_id: &str) -> anyhow::Result<Option<St
             "escalated: {corrections} corrections, the Developer decides"
         )));
     }
-    Ok(match parked_reason(conn, story_id)? {
-        Some(reason) => Some(format!("parked: {reason}")),
-        None => start_blocker(conn, story_id),
-    })
+    if let Some(reason) = parked_reason(conn, story_id)? {
+        return Ok(Some(format!("parked: {reason}")));
+    }
+    if let Some(reason) = remaining(conn, story_id)?.words() {
+        return Ok(Some(reason));
+    }
+    Ok(start_blocker(conn, story_id))
 }
 
 /// The Running Stories whose latest Correction row is Autopilot's and that no session has worked on

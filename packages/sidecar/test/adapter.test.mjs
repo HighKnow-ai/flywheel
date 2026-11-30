@@ -1072,3 +1072,15 @@ test("emitStreamEvents: the run's last result keeps what the ending label reads 
   assert.equal(session.lastResult.terminalReason, "api_error");
   assert.equal(session.lastResult.stopReason, "end_turn");
 });
+
+test("normaliseStreamEvent: a result line's num_turns and duration_ms round-trip, and are absent when the wire has none", () => {
+  const withBoth = JSON.stringify({ type: "result", subtype: "success", num_turns: 7, duration_ms: 123456 });
+  const event = normaliseStreamEvent(JSON.parse(withBoth), withBoth, "run-1", 0, "2026-01-01T00:00:00.000Z");
+  assert.equal(event.numTurns, 7);
+  assert.equal(event.durationMs, 123456);
+
+  const bare = JSON.stringify({ type: "result", subtype: "success", num_turns: "7", duration_ms: -1 });
+  const plain = normaliseStreamEvent(JSON.parse(bare), bare, "run-1", 0, "2026-01-01T00:00:00.000Z");
+  assert.ok(!Object.prototype.hasOwnProperty.call(plain, "numTurns"), "a non-number is never carried");
+  assert.ok(!Object.prototype.hasOwnProperty.call(plain, "durationMs"), "a negative is never carried");
+});

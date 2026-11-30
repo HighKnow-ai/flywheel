@@ -19,6 +19,26 @@ fn story_issue_refs(conn: &Connection, project_id: &str) -> anyhow::Result<Vec<(
     .map_err(Into::into)
 }
 
+/// The `Refs #N` lines of a request that lands `story_ids`, in that order: one for each Story with
+/// an issue, none when the project does not mirror.
+pub fn landing_refs(
+    conn: &Connection,
+    project_id: &str,
+    story_ids: &[&str],
+) -> anyhow::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    for id in story_ids {
+        let number: Option<i64> = conn.query_row(
+            "SELECT CASE WHEN p.mirror_enabled = 1 THEN s.issue_number END FROM stories s \
+             JOIN projects p ON p.id = s.project_id WHERE s.id = ?1 AND p.id = ?2",
+            params![id, project_id],
+            |r| r.get(0),
+        )?;
+        lines.extend(number.map(|n| format!("Refs #{n}")));
+    }
+    Ok(lines)
+}
+
 /// Make the files in `hooks_dir` say what the board says: one per numbered Story while the mirror
 /// is on, none otherwise.
 pub fn write_issue_refs(

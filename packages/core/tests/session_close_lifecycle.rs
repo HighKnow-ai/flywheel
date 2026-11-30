@@ -383,3 +383,49 @@ fn an_unknown_or_malformed_run_id_writes_nothing() {
         );
     });
 }
+
+#[test]
+fn a_terminal_event_stores_the_sessions_turns_and_duration_and_the_ledger_read_shows_them() {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, actor_id, project, _repo_dir) = common::seeded_git_project();
+        let story = common::new_story(&mut conn, &project.id, &actor_id, "Duration story");
+        let run = start_session(&mut conn, &story.id, "acceptEdits", &actor_id)
+            .expect("start_session should succeed");
+
+        let event = serde_json::json!({
+            "type": "session_closed",
+            "runId": run.id,
+            "reason": "completed",
+            "result": { "totalCostUsd": 0.5, "numTurns": 12, "durationMs": 93_000 },
+        });
+        apply_session_closed(&mut conn, &event).expect("apply_session_closed should succeed");
+
+        let rows = flywheel_core::query::sessions::runs_for_story(&conn, &story.id, 10, 0)
+            .expect("runs_for_story should succeed");
+        assert_eq!(rows[0].num_turns, Some(12));
+        assert_eq!(rows[0].duration_ms, Some(93_000));
+    });
+}
+
+#[test]
+fn a_terminal_event_with_no_duration_leaves_it_empty() {
+    with_scratch_worktree_root(|_| {
+        let (mut conn, actor_id, project, _repo_dir) = common::seeded_git_project();
+        let story = common::new_story(&mut conn, &project.id, &actor_id, "No duration story");
+        let run = start_session(&mut conn, &story.id, "acceptEdits", &actor_id)
+            .expect("start_session should succeed");
+
+        let event = serde_json::json!({
+            "type": "session_closed",
+            "runId": run.id,
+            "reason": "completed",
+            "result": { "totalCostUsd": 0.5, "numTurns": -3 },
+        });
+        apply_session_closed(&mut conn, &event).expect("apply_session_closed should succeed");
+
+        let rows = flywheel_core::query::sessions::runs_for_story(&conn, &story.id, 10, 0)
+            .expect("runs_for_story should succeed");
+        assert_eq!(rows[0].num_turns, None);
+        assert_eq!(rows[0].duration_ms, None);
+    });
+}

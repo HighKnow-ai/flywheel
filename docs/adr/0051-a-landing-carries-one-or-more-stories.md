@@ -13,7 +13,7 @@ Under Autopilot, the Batcher puts several In-review Stories on one branch, opens
 - **Readiness is its own pure check** (`domain/readiness.rs`). It returns Ready, or Refused and a reason. The Developer's Merge and the Batcher both call it.
 - **A Landing has its own id and carries 1 to N Stories** (`landings`, `landing_stories`). The Developer's Merge is a Landing of one.
 - **A closed Batch lands by the project's route** (`autopilot/batch.rs`, behind `LandingPort`):
-  - **Request route:** builds one landing branch with the Stories merged onto the base in order, pushes it and opens one request with auto-merge. The title is "Batch: " and the Story keys. The body lists each key and title.
+  - **Request route:** builds one landing branch with the Stories merged onto the base in order, pushes it and opens one request with auto-merge. The title is "Batch: " and the Story keys. The body lists each key and title, then one `Refs #N` line for each Story with a mirrored issue, in order.
   - **Command route:** runs the project's landing command once. Each Story is an argument `key=branch@worktree`, in order, and the same list is in `FLYWHEEL_BATCH_STORIES`. With no forge to ask, the Stories are Merged when the command exits 0.
   - **Local merge** (ADR 0009) takes one Story. A project with neither a forge nor a landing command lands one Story at a time by local merge.
 - **Every act of landing is Autopilot's.** Authority checks the grant, and each event carries the grant id. The Batch accepts the criteria whose Checks passed, then merges.
@@ -36,11 +36,11 @@ Under Autopilot, the Batcher puts several In-review Stories on one branch, opens
 
 ## Known deviations
 
-- The request body has no `Refs #N` for a project with an Issue mirror. (#2115)
+None.
 
 ## Enforced by
 
-- `packages/core/tests/autopilot_batches.rs` `a_closed_batch_lands_as_one_landing_branch_and_one_request` `a_merged_request_marks_every_story_merged_as_autopilot` `a_closed_batch_lands_as_one_command_call_with_the_stories_in_order` `a_command_landing_with_no_forge_to_ask_merges_every_story_when_it_exits` `a_red_merge_gate_writes_one_ledger_row_and_changes_no_story` `a_route_that_fails_leaves_every_story_in_review_and_says_why_once` `a_story_joins_one_batch_at_a_time` `a_project_with_no_route_lands_a_story_by_local_merge_as_autopilot` `the_tick_forms_a_batch_lands_it_and_marks_the_stories_merged_when_the_request_merges` `a_request_that_merges_after_the_grant_was_withdrawn_still_marks_every_story_merged` `the_landing_branch_has_the_stories_merged_onto_the_base_in_order`
+- `packages/core/tests/autopilot_batches.rs` `a_closed_batch_lands_as_one_landing_branch_and_one_request` `a_batch_of_two_mirrored_stories_carries_one_refs_line_each_in_story_order` `a_project_with_no_mirror_adds_no_refs_line` `a_story_with_no_issue_adds_no_refs_line` `a_merged_request_marks_every_story_merged_as_autopilot` `a_closed_batch_lands_as_one_command_call_with_the_stories_in_order` `a_command_landing_with_no_forge_to_ask_merges_every_story_when_it_exits` `a_red_merge_gate_writes_one_ledger_row_and_changes_no_story` `a_route_that_fails_leaves_every_story_in_review_and_says_why_once` `a_story_joins_one_batch_at_a_time` `a_project_with_no_route_lands_a_story_by_local_merge_as_autopilot` `the_tick_forms_a_batch_lands_it_and_marks_the_stories_merged_when_the_request_merges` `a_request_that_merges_after_the_grant_was_withdrawn_still_marks_every_story_merged` `the_landing_branch_has_the_stories_merged_onto_the_base_in_order`
 - `packages/core/tests/autopilot_red_batch.rs` `a_closed_request_returns_its_stories_to_review_and_is_not_landed_again`
 - `packages/core/tests/autopilot_lanes.rs` `a_story_the_adapter_calls_wide_lands_alone_and_a_one_way_one_never_lands`
 - `packages/core/tests/landing_stories_migration.rs` `every_existing_landing_becomes_a_landing_of_one_story`

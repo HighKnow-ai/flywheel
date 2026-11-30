@@ -38,7 +38,7 @@ Under Autopilot, the Developer accepts one Epic Proposal, and the Epic's Stories
 
 ## Known deviations
 
-- Accepting an Epic Proposal does not call `grant_epic` yet. The Epic Proposal screen does, when it is built.
+None.
 
 ## Enforced by
 

@@ -200,6 +200,10 @@ export interface ResultEvent extends AgentEventBase {
    * needs no renderer change at all to make the header read the real figures. */
   inputTokens?: number | undefined;
   outputTokens?: number | undefined;
+  /** The wire's `num_turns` and `duration_ms` on the result line: what the Run ledger records as the
+   * session's duration. Each absent when the line carried none, never a zero. */
+  numTurns?: number | undefined;
+  durationMs?: number | undefined;
   /** G-05-6: the wire calls this `is_error` on the result line itself — the backend's own statement
    * that this run terminated in error. WARNING: this run's own `subtype` reads `"success"` on a
    * captured error termination (measured in `scripts/uat/fixtures/unauthenticated-cli-first-turn.json`)
@@ -241,6 +245,8 @@ export interface SessionClosedEvent extends AgentEventBase {
     sessionId?: string | undefined;
     inputTokens?: number | undefined;
     outputTokens?: number | undefined;
+    numTurns?: number | undefined;
+    durationMs?: number | undefined;
     /** Issue #54: the result line's own error flag, terminal reason and stop reason — what the core
      * reads the session's ending label from (docs/mvp-spec.md §4.5). Each absent when the line
      * carried none. */

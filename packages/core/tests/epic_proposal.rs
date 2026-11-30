@@ -12,6 +12,7 @@ use flywheel_core::domain::epic_proposal::{
     accept_epic_proposal, choose_for_story, epic_proposal, send_back_epic_proposal,
     submit_epic_proposal, waiting_epic_proposals, wave_numbers, ExceptionReason, ProposalChoice,
 };
+use flywheel_core::domain::stage::stages_for_epic;
 use flywheel_core::domain::story::{create_story, get_story};
 use flywheel_core::domain::story_blockers::{add_blocker, Blocker};
 use rusqlite::{params, Connection};
@@ -141,6 +142,38 @@ fn accept_writes_one_grant_and_makes_the_stories_ready_without_waiting_on_a_card
     );
     assert!(epic_proposal(&f.conn, &f.epic_id).unwrap().is_none());
     assert!(waiting_epic_proposals(&f.conn).unwrap().is_empty());
+}
+
+#[test]
+fn accept_closes_the_epics_open_stages_in_its_transaction_with_events() {
+    let mut f = fixture();
+    let project: String = f
+        .conn
+        .query_row(
+            "SELECT project_id FROM epics WHERE id = ?1",
+            params![f.epic_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    f.conn
+        .execute(
+            "INSERT INTO stages (id, project_id, epic_id, kind, state, rank, opened_at)
+             VALUES ('01STAGEOPEN000000000000000', ?1, ?2, 'criteria', 'open', 3, '2026-01-01T00:00:00.000+00:00')",
+            params![project, f.epic_id],
+        )
+        .unwrap();
+    accept_epic_proposal(&mut f.conn, &f.human, &f.epic_id).unwrap();
+    let stages = stages_for_epic(&f.conn, &f.epic_id).unwrap();
+    assert!(stages.iter().all(|s| s.state == "closed"));
+    let closed: i64 = f
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM events WHERE event_type = 'stage.closed' AND stream_id = '01STAGEOPEN000000000000000' AND actor_id = ?1",
+            params![f.human],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(closed, 1);
 }
 
 #[test]

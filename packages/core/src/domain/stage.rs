@@ -564,31 +564,7 @@ pub fn close_stage(
         );
     }
 
-    tx.execute(
-        "UPDATE stages SET state = 'closed', closed_at = ?1, closed_by = ?2 WHERE id = ?3 AND state = 'open'",
-        params![at, actor_id, stage_id],
-    )
-    .context("failed to close the Stage")?;
-    record_event(
-        &tx,
-        &stage.project_id,
-        "stage",
-        stage_id,
-        EventScope {
-            story_id: None,
-            epic_id: stage.epic_id.as_deref(),
-        },
-        actor_id,
-        "stage.closed",
-        &serde_json::json!({
-            "field": "state",
-            "before": "open",
-            "after": "closed",
-            "kind": stage.kind.as_str(),
-            "label": format!("Closed the {} Stage", stage.kind.label()),
-        }),
-        &at,
-    )?;
+    write_closed_in_tx(&tx, stage, actor_id, &at)?;
 
     let mut made_ready = Vec::new();
     let opened_id = match status.next {
@@ -637,6 +613,60 @@ pub fn close_stage(
         made_ready,
         ended_session,
     })
+}
+
+fn write_closed_in_tx(
+    tx: &Transaction,
+    stage: &Stage,
+    actor_id: &str,
+    at: &str,
+) -> anyhow::Result<()> {
+    tx.execute(
+        "UPDATE stages SET state = 'closed', closed_at = ?1, closed_by = ?2 WHERE id = ?3 AND state = 'open'",
+        params![at, actor_id, stage.id],
+    )
+    .context("failed to close the Stage")?;
+    record_event(
+        tx,
+        &stage.project_id,
+        "stage",
+        &stage.id,
+        EventScope {
+            story_id: None,
+            epic_id: stage.epic_id.as_deref(),
+        },
+        actor_id,
+        "stage.closed",
+        &serde_json::json!({
+            "field": "state",
+            "before": "open",
+            "after": "closed",
+            "kind": stage.kind.as_str(),
+            "label": format!("Closed the {} Stage", stage.kind.label()),
+        }),
+        at,
+    )?;
+    Ok(())
+}
+
+/// Accepting the Epic Proposal is the close of the Epic's last Stage: the Epic's open Stages close in
+/// the Accept's transaction, with their events, and the live shaping session ends with them.
+pub(crate) fn close_open_stages_of_epic_in_tx(
+    tx: &Transaction,
+    actor_id: &str,
+    epic_id: &str,
+) -> anyhow::Result<()> {
+    let at = now();
+    for stage in stages_for_epic(tx, epic_id)? {
+        if stage.state == "open" {
+            write_closed_in_tx(tx, &stage, actor_id, &at)?;
+        }
+    }
+    if let Some(session_id) = live_shaping_session(tx, &ShapingSubject::Epic(epic_id.to_string()))?
+    {
+        interrupt_session_in_tx(tx, &session_id, actor_id)?;
+    }
+    Ok(())
 }
 
 /// Issue #128: closing an Epic's Criteria Stage moves every Story of the Epic still in Shaping to

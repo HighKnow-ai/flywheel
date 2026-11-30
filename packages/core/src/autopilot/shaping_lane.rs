@@ -4,12 +4,13 @@
 //!
 //! The command runs a process, so a tick takes [`candidates`] under the board lock, calls
 //! [`read_guesses`] with the lock free, and takes the lock again for [`store_guesses`]. A project
-//! whose command cannot classify paths, and a Story that names none, keep no guess.
+//! whose command cannot classify paths, and a Story that names none, keep no guess. A refused read
+//! is remembered with the Story's text, so the command is asked again only when the text changes.
 
 use std::path::Path;
 
 use anyhow::Context;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::batch::{LandingPort, LaneRead};
 use crate::domain::story_lane::{one_way_path, record_shaping_lane, with_one_way_rule};
@@ -30,6 +31,7 @@ pub struct Candidate {
     pub repo: String,
     pub command: String,
     pub paths: Vec<String>,
+    text: String,
 }
 
 /// The paths a text names: words with a `/`, or a bare file name with a known extension, in the order
@@ -95,39 +97,65 @@ pub fn candidates(conn: &Connection) -> anyhow::Result<Vec<Candidate>> {
             text.push_str(&statement?);
         }
         let paths = named_paths(&text);
-        if !paths.is_empty() {
+        let asked: Option<String> = conn
+            .query_row(
+                "SELECT asked_text FROM shaping_lane_asked WHERE story_id = ?1",
+                params![story_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if !paths.is_empty() && asked.as_deref() != Some(text.as_str()) {
             out.push(Candidate {
                 story_id,
                 project_id,
                 repo,
                 command,
                 paths,
+                text,
             });
         }
     }
     Ok(out)
 }
 
-/// Ask the port about each candidate. The board lock must be free. A refused read is no guess.
+/// Ask the port about each candidate. The board lock must be free. A refused read is no guess, and
+/// comes back as `None` so [`store_guesses`] remembers it.
 pub fn read_guesses(
     port: &mut dyn LandingPort,
     candidates: Vec<Candidate>,
-) -> Vec<(Candidate, LaneRead)> {
+) -> Vec<(Candidate, Option<LaneRead>)> {
     candidates
         .into_iter()
-        .filter_map(|c| {
+        .map(|c| {
             let read = port
                 .read_paths_lane(Path::new(&c.repo), &c.command, &c.paths)
-                .ok()?;
-            let (lane, rule) = with_one_way_rule(read.lane, read.rule, one_way_path(&c.paths));
-            Some((c, LaneRead { lane, rule }))
+                .ok()
+                .map(|read| {
+                    let (lane, rule) =
+                        with_one_way_rule(read.lane, read.rule, one_way_path(&c.paths));
+                    LaneRead { lane, rule }
+                });
+            (c, read)
         })
         .collect()
 }
 
-pub fn store_guesses(conn: &mut Connection, reads: Vec<(Candidate, LaneRead)>) -> Notices {
+pub fn store_guesses(conn: &mut Connection, reads: Vec<(Candidate, Option<LaneRead>)>) -> Notices {
     let mut notices = Notices::default();
     for (candidate, read) in reads {
+        let Some(read) = read else {
+            if let Err(e) = conn.execute(
+                "INSERT INTO shaping_lane_asked (story_id, asked_text) VALUES (?1, ?2) \
+                 ON CONFLICT (story_id) DO UPDATE SET asked_text = ?2",
+                params![candidate.story_id, candidate.text],
+            ) {
+                eprintln!(
+                    "autopilot: could not remember the refused lane read of Story {}: {e:#}",
+                    candidate.story_id
+                );
+            }
+            continue;
+        };
         match record_shaping_lane(conn, &candidate.story_id, read.lane, &read.rule) {
             Ok(()) => notices.push(Notice::new(
                 &candidate.project_id,

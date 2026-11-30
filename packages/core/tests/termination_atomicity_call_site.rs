@@ -71,7 +71,9 @@ fn connection_transaction_open_count(region: &[&str]) -> usize {
     region
         .iter()
         .filter(|line| !is_whole_line_comment(line))
-        .filter(|line| line.contains("conn.transaction()"))
+        .filter(|line| {
+            line.contains("conn.transaction()") || line.contains("write_transaction(conn)")
+        })
         .count()
 }
 
@@ -115,15 +117,15 @@ fn stop_session_recording_first_opens_exactly_one_connection_transaction() {
 
     match count {
         0 => panic!(
-            "expected exactly ONE `conn.transaction()` call within `stop_session_recording_first`'s \
-             own body in {}, found ZERO — the terminal write is no longer inside any transaction at \
+            "expected exactly ONE connection transaction (`conn.transaction()` or `write_transaction(conn)`) \
+             within `stop_session_recording_first`'s own body in {}, found ZERO — the terminal write is no longer inside any transaction at \
              all. Region:\n{region_text}",
             session_rs.display()
         ),
         1 => {}
         n => panic!(
-            "expected exactly ONE `conn.transaction()` call within `stop_session_recording_first`'s \
-             own body in {}, found {n} — the pre-fix two-transaction shape is back (gap #1 of \
+            "expected exactly ONE connection transaction (`conn.transaction()` or `write_transaction(conn)`) \
+             within `stop_session_recording_first`'s own body in {}, found {n} — the pre-fix two-transaction shape is back (gap #1 of \
              04-VERIFICATION.md reopened). Region:\n{region_text}",
             session_rs.display()
         ),

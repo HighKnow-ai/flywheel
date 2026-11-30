@@ -487,7 +487,7 @@ pub(crate) fn stop_session_recording_first(
     let human_actor_id =
         flywheel_core::domain::actor::local_human_actor_id(conn).map_err(|e| e.to_string())?;
 
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = flywheel_core::domain::write_transaction(conn).map_err(|e| e.to_string())?;
     let status = stop_session_in_tx(&tx, session_id, &human_actor_id)?;
     tx.commit().map_err(|e| e.to_string())?;
 
@@ -762,7 +762,7 @@ pub fn process_inbound_permission_request(
 
     if let Some(rule) = rule {
         let now = flywheel_core::timestamp::now_rfc3339();
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let tx = flywheel_core::domain::write_transaction(conn).map_err(|e| e.to_string())?;
         let sequence = flywheel_core::domain::event::next_sequence(&tx, &project_id, "local")
             .map_err(|e| e.to_string())?;
         // A rule only ever allows ("Always allow <pattern> in this project").
@@ -1020,7 +1020,7 @@ fn end_parked_session(app: &AppHandle, run_id: &str) {
 
 /// The DB half of ending a parked session: the interrupt is recorded as Autopilot's.
 pub(crate) fn end_parked_in_db(conn: &mut Connection, run_id: &str) -> Result<(), String> {
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = flywheel_core::domain::write_transaction(conn).map_err(|e| e.to_string())?;
     stop_session_in_tx(
         &tx,
         run_id,
@@ -1674,6 +1674,8 @@ pub struct RunSummaryDto {
     pub abandoned_reason: Option<String>,
     /// How the session ended (`sessions.ending_reason`, docs/mvp-spec.md §4.5); `null` while live.
     pub ending_reason: Option<String>,
+    pub num_turns: Option<i64>,
+    pub duration_ms: Option<i64>,
 }
 
 impl From<flywheel_core::query::sessions::RunRow> for RunSummaryDto {
@@ -1702,6 +1704,8 @@ impl From<flywheel_core::query::sessions::RunRow> for RunSummaryDto {
             acknowledged_at: run.acknowledged_at,
             abandoned_reason,
             ending_reason: run.ending_reason,
+            num_turns: run.num_turns,
+            duration_ms: run.duration_ms,
         }
     }
 }
