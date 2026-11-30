@@ -3,9 +3,11 @@
 //!
 //! An issue that reads as an Epic of Stories becomes an Epic Proposal: an Epic in Shaping with one
 //! Story in Shaping per unchecked task-list item, waiting for the Developer's decision. Any other issue
-//! becomes an Intake Proposal, as one opened on the forge later does. Two kinds are not adopted:
-//! `ready-for-human` (the owner's own dated tasks) and `wayfinder` or `wayfinder:*` (maps and tickets,
-//! which stay on the forge). The pass records every decision, so a second pass adopts nothing, and the
+//! becomes an Intake Proposal, as one opened on the forge later does. Four kinds are not adopted
+//! (the mirror's intake skips only the first two):
+//! `ready-for-human` (the owner's own dated tasks), `wayfinder` or `wayfinder:*` (maps and tickets,
+//! which stay on the forge), an issue with sub-issues (a tracker), and `needs-info`, `needs-triage`
+//! or `wontfix` (not ready). The pass records every decision, so a second pass adopts nothing, and the
 //! Issue mirror's poll leaves a skipped issue alone.
 //!
 //! Outside text stays outside. Only an issue by the Developer or the project's own automation becomes
@@ -47,7 +49,7 @@ pub struct Adoption {
     pub outcome: Outcome,
 }
 
-/// Why an issue with these labels is not adopted, if it is not.
+/// Why an issue with these labels is never taken in, by adoption or by the Issue mirror's intake.
 pub fn not_adopted_reason(labels: &[String]) -> Option<String> {
     labels.iter().find_map(|label| {
         let label = label.trim().to_ascii_lowercase();
@@ -62,6 +64,29 @@ pub fn not_adopted_reason(labels: &[String]) -> Option<String> {
         } else {
             None
         }
+    })
+}
+
+/// Labels that say an issue is not ready to be worked. Only onboarding's adoption skips them: the
+/// mirror's intake is how a new `needs-triage` issue reaches the board.
+const NOT_READY_LABELS: [&str; 3] = ["needs-info", "needs-triage", "wontfix"];
+
+/// Why onboarding's adoption skips an issue, if it does.
+fn adoption_skip_reason(issue: &IssueView) -> Option<String> {
+    if let Some(reason) = not_adopted_reason(&issue.labels) {
+        return Some(reason);
+    }
+    if issue.sub_issues > 0 {
+        return Some(format!(
+            "has {} sub-issues: a tracker that stays on the forge",
+            issue.sub_issues
+        ));
+    }
+    issue.labels.iter().find_map(|label| {
+        let label = label.trim().to_ascii_lowercase();
+        NOT_READY_LABELS
+            .contains(&label.as_str())
+            .then(|| format!("labelled {label}: not ready to be worked"))
     })
 }
 
@@ -183,7 +208,7 @@ pub fn plan_adoption(
         {
             continue;
         }
-        let plan = if let Some(reason) = not_adopted_reason(&issue.labels) {
+        let plan = if let Some(reason) = adoption_skip_reason(issue) {
             Plan::Skipped { reason }
         } else {
             let tasks = open_tasks(&issue.body).len();

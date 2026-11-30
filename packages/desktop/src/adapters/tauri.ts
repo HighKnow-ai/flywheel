@@ -1254,9 +1254,10 @@ export interface OnboardingReportDto {
     state: "absent" | "found" | "refused";
     refused: string | null;
     selfTest: OnboardingSelfTestLine[];
+    note: string | null;
     pending: boolean;
   };
-  branch: { defaultBranch: string | null; pending: boolean };
+  branch: { defaultBranch: string | null; note: string | null; pending: boolean };
   sandbox: {
     rows: { session: string; mode: string; tool: string; question: string; gated: string }[];
     standingRules: number;

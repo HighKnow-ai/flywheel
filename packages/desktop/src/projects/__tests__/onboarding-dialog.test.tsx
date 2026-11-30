@@ -18,13 +18,14 @@ const report: OnboardingReportDto = {
   adapter: {
     state: "found",
     refused: null,
+    note: null,
     pending: true,
     selfTest: [
       { name: "entry `hk adapter`", ok: true, detail: "printed JSON" },
       { name: "lane `hk adapter lane`", ok: false, detail: "ended with exit status 2" },
     ],
   },
-  branch: { defaultBranch: "main", pending: false },
+  branch: { defaultBranch: "main", note: null, pending: false },
   sandbox: {
     rows: [
       {
@@ -91,6 +92,29 @@ describe("OnboardingDialog (issue #2119, decision #2092)", () => {
     expect(within(dialog).getByText(/HK-2 Vague \(wide\) would be refused: It has no criterion\./)).toBeInTheDocument();
     expect(within(dialog).getByText("#7 Fix the tooltip: an Intake Proposal")).toBeInTheDocument();
     expect(reportMock).toHaveBeenCalledWith("p1");
+  });
+
+  it("shows the note of a project with no adapter file", async () => {
+    reportMock.mockResolvedValue({
+      ...report,
+      adapter: {
+        ...report.adapter,
+        state: "absent",
+        selfTest: [],
+        note: "Without an adapter the project lands by pull request through the forge.",
+      },
+    });
+    renderDialog();
+    expect(await screen.findByText(/lands by pull request through the forge/)).toBeInTheDocument();
+  });
+
+  it("shows why the default branch was not read", async () => {
+    reportMock.mockResolvedValue({
+      ...report,
+      branch: { defaultBranch: null, note: "The default branch was not read from origin: no remote.", pending: false },
+    });
+    renderDialog();
+    expect(await screen.findByText(/was not read from origin: no remote/)).toBeInTheDocument();
   });
 
   it("sends Accept with the digest of the report shown, once, and closes", async () => {

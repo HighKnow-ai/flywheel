@@ -467,7 +467,7 @@ Autopilot is the mode in which an accepted Epic's Stories run, pass their Checks
 
 ### Onboarding and Conventions
 
-- Onboarding ends in one dry-run report that Cyril accepts. Open issues are adopted, then reshaped.
+- Onboarding ends in one dry-run report that Cyril accepts. Open issues are adopted, then reshaped. Adoption skips an issue labelled `ready-for-human`, `wayfinder` or `wayfinder:*`, `needs-info`, `needs-triage` or `wontfix`, and an issue with sub-issues (owner's decision, 2026-11-30).
 - `.flywheel/adapter.json` holds the **Project adapter**: the isolated checkout, scoped checks, Batch landing, the Merge gate status and the Risk lane rules. Flywheel's hooks are wired into the repo's hook manager.
 - The file is version 1 with four keys: `version`, `entry` (how to call the adapter's JSON entry), `landing` and `lane`. The core reads it when a project is registered, from the default branch as committed (`origin/<default>`, or the local branch when the remote has none), never from the working tree, and its `landing` and `lane` fill the project's landing and lane commands. A file that breaks a rule is refused whole, with its reason. A change to the file is one-way: the lane rules never lower it, so only the Developer merges it. The landing check applies this rule to a project with no lane command too, so the Story that first adds the file is never merged by Autopilot.
 - Onboarding does not edit the hook manager. It creates a prepare-only Story that wires the hooks into the manager it finds (Lefthook, Husky or plain git hooks). The default branch is what `git ls-remote --symref origin HEAD` names.

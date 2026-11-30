@@ -185,3 +185,29 @@ fn an_outside_issue_reaches_an_agent_only_as_the_developers_accepted_rewrite() {
     assert!(packet.contains("Offer a dark colour scheme."));
     assert!(!packet.contains(OUTSIDE_BODY));
 }
+
+#[test]
+fn a_tracker_and_each_not_ready_label_are_skipped_and_a_plain_issue_is_adopted() {
+    let f = fixture();
+    let forge = FakeIssueForge::new(100);
+    let plain = forge.opened_by("cyril", "Fix the tooltip", "It clips.");
+    let tracker = forge.opened_by("cyril", "Tracker", "Children below.");
+    forge.edited_on_forge(tracker, |i| i.sub_issues = 3);
+    let mut skipped = vec![(tracker, "sub-issues".to_string())];
+    for label in ["needs-info", "needs-triage", "wontfix"] {
+        let n = forge.opened_by("cyril", label, "text");
+        labelled(&forge, n, label);
+        skipped.push((n, label.to_string()));
+    }
+
+    let done = adopt_open_issues(&f.conn, &forge, &f.project_id).unwrap();
+
+    let outcome = |n: u64| done.iter().find(|a| a.number == n).unwrap().outcome.clone();
+    assert_eq!(outcome(plain), Outcome::Intake);
+    for (n, why) in skipped {
+        match outcome(n) {
+            Outcome::Skipped { reason } => assert!(reason.contains(&why), "{reason}"),
+            other => panic!("#{n} was {other:?}"),
+        }
+    }
+}

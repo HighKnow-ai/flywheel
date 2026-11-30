@@ -105,6 +105,8 @@ pub struct ProjectFacts {
     /// The branch the remote's `HEAD` names, or `None` when the repository has no remote or the remote
     /// did not answer.
     pub default_branch: Option<String>,
+    /// Why the remote's default branch was not read, when the read failed.
+    pub default_branch_note: Option<String>,
 }
 
 /// Read `.flywheel/adapter.json` as committed on the default branch: `origin/<default_branch>`, or
@@ -172,20 +174,26 @@ fn parse_symref_head(output: &str) -> Option<String> {
 /// Read the file and the remote. No connection is held, so the board lock stays free for the git call.
 /// `stored_default_branch` names the branch to read the file from when the remote does not answer.
 pub fn read_project_facts(repo: &Path, stored_default_branch: &str) -> ProjectFacts {
-    let default_branch = match remote_default_branch(repo, "origin") {
-        Ok(branch) => branch,
+    let (default_branch, default_branch_note) = match remote_default_branch(repo, "origin") {
+        Ok(branch) => (branch, None),
         Err(e) => {
             eprintln!(
                 "flywheel core: the default branch of {} was not read from origin: {e:#}",
                 repo.display()
             );
-            None
+            (
+                None,
+                Some(format!(
+                    "The default branch was not read from origin: {e:#}"
+                )),
+            )
         }
     };
     let branch = default_branch.as_deref().unwrap_or(stored_default_branch);
     ProjectFacts {
         adapter: read_adapter_file(repo, branch),
         default_branch,
+        default_branch_note,
     }
 }
 

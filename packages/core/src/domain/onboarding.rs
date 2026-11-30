@@ -159,9 +159,13 @@ fn self_test(
         },
     };
     let entry = probe.run(repo, &config.entry).and_then(|out| {
-        match serde_json::from_str::<serde_json::Value>(out.trim()) {
-            Ok(_) => Ok("printed JSON".to_string()),
-            Err(_) => Err("printed no JSON".to_string()),
+        let last_json = out
+            .lines()
+            .rev()
+            .find_map(|l| serde_json::from_str::<serde_json::Value>(l.trim()).ok());
+        match last_json {
+            Some(serde_json::Value::Object(_)) => Ok("printed JSON".to_string()),
+            _ => Err("printed no JSON".to_string()),
         }
     });
     let paths_line = format!("{} --paths '{ADAPTER_FILE}'", config.lane);
@@ -397,6 +401,8 @@ fn adoption_report(
         .collect())
 }
 
+const NO_ADAPTER_LANDING: &str = "Without an adapter the project lands by pull request through the forge, or by the landing command set in the project's settings.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdapterReport {
@@ -404,6 +410,8 @@ pub struct AdapterReport {
     pub state: String,
     pub refused: Option<String>,
     pub self_test: Vec<SelfTestLine>,
+    /// What the project does without an adapter file, when it has none.
+    pub note: Option<String>,
     /// Accept would write the file's commands to the project.
     pub pending: bool,
 }
@@ -412,6 +420,8 @@ pub struct AdapterReport {
 #[serde(rename_all = "camelCase")]
 pub struct BranchReport {
     pub default_branch: Option<String>,
+    /// Why the remote's default branch was not read, when the read failed.
+    pub note: Option<String>,
     pub pending: bool,
 }
 
@@ -473,10 +483,12 @@ pub fn dry_run(
             state: state.to_string(),
             refused,
             self_test: outside.self_test.clone(),
+            note: (state == "absent").then(|| NO_ADAPTER_LANDING.to_string()),
             pending: adapter_pending,
         },
         branch: BranchReport {
             default_branch: outside.facts.default_branch.clone(),
+            note: outside.facts.default_branch_note.clone(),
             pending: branch_pending,
         },
         sandbox: sandbox_report(conn, project_id)?,
@@ -560,6 +572,7 @@ pub fn accept_onboarding(
                 .default_branch
                 .clone()
                 .filter(|_| report.branch.pending),
+            default_branch_note: None,
         };
         apply_project_facts(conn, actor_id, project_id, &facts)?;
         applied.push("wrote the adapter settings and the default branch".to_string());

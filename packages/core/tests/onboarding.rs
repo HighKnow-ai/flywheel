@@ -31,7 +31,10 @@ fn git(repo: &Path, args: &[&str]) {
 
 struct FakeProbe {
     lane_fails: bool,
+    entry_out: &'static str,
 }
+
+const ENTRY_JSON: &str = "{\"ops\":[\"land\",\"lane\"]}";
 
 impl AdapterProbe for FakeProbe {
     fn run(&self, _repo: &Path, line: &str) -> Result<String, String> {
@@ -44,7 +47,7 @@ impl AdapterProbe for FakeProbe {
                 Ok("{\"lane\":\"one-way\",\"rule\":\"adapter file\"}\n".into())
             }
         } else {
-            Ok("{\"ops\":[\"land\",\"lane\"]}".into())
+            Ok(self.entry_out.into())
         }
     }
 }
@@ -93,7 +96,49 @@ fn forge() -> FakeIssueForge {
 }
 
 fn outside(f: &Fixture, lane_fails: bool) -> Outside {
-    read_outside(&f.inputs, &forge(), &FakeProbe { lane_fails })
+    outside_with_entry(f, lane_fails, ENTRY_JSON)
+}
+
+fn outside_with_entry(f: &Fixture, lane_fails: bool, entry_out: &'static str) -> Outside {
+    read_outside(
+        &f.inputs,
+        &forge(),
+        &FakeProbe {
+            lane_fails,
+            entry_out,
+        },
+    )
+}
+
+fn entry_line(report: &flywheel_core::domain::onboarding::OnboardingReport) -> (bool, String) {
+    let line = report
+        .adapter
+        .self_test
+        .iter()
+        .find(|l| l.name.starts_with("entry"))
+        .unwrap();
+    (line.ok, line.detail.clone())
+}
+
+#[test]
+fn an_entry_that_prints_build_noise_before_its_json_passes_the_self_test() {
+    let f = fixture();
+    let noisy = "turbo 2.0\n• Packages in scope: api\n{\"ops\":[\"land\"]}\n";
+    let report = dry_run(&f.conn, &f.inputs, &outside_with_entry(&f, false, noisy)).unwrap();
+    assert_eq!(entry_line(&report), (true, "printed JSON".to_string()));
+}
+
+#[test]
+fn an_entry_that_prints_no_json_object_fails_the_self_test() {
+    let f = fixture();
+    for out in ["turbo 2.0\nBuild done\n", "[1,2]\n", "42\n", ""] {
+        let report = dry_run(&f.conn, &f.inputs, &outside_with_entry(&f, false, out)).unwrap();
+        assert_eq!(
+            entry_line(&report),
+            (false, "printed no JSON".to_string()),
+            "{out:?}"
+        );
+    }
 }
 
 fn write_hooks(dir: &Path) -> impl Fn(&str) -> anyhow::Result<PathBuf> + '_ {
@@ -237,4 +282,31 @@ fn a_report_that_changed_since_it_was_shown_is_not_accepted() {
 
     assert!(refused.is_err());
     assert_eq!(snapshot(&f.conn), before);
+}
+
+#[test]
+fn a_project_without_an_adapter_file_says_how_it_lands() {
+    let f = fixture();
+    git(f._repo.path(), &["rm", "-q", ADAPTER_FILE]);
+    git(f._repo.path(), &["commit", "-q", "-m", "drop the adapter"]);
+    let report = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert_eq!(report.adapter.state, "absent");
+    let note = report.adapter.note.unwrap();
+    assert!(note.contains("pull request through the forge"), "{note}");
+
+    let g = fixture();
+    let found = dry_run(&g.conn, &g.inputs, &outside(&g, false)).unwrap();
+    assert_eq!(found.adapter.note, None);
+}
+
+#[test]
+fn a_default_branch_that_was_not_read_says_why() {
+    let f = fixture();
+    let report = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert_eq!(report.branch.default_branch, None);
+    let note = report.branch.note.unwrap();
+    assert!(
+        note.starts_with("The default branch was not read from origin:"),
+        "{note}"
+    );
 }

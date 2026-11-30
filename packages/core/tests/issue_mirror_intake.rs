@@ -344,3 +344,23 @@ fn main_is_red_from_anyone_else_goes_to_triage() {
         .unwrap();
     assert_eq!(stories, 0);
 }
+
+#[test]
+fn intake_still_takes_a_needs_triage_issue_and_a_tracker() {
+    let f = fixture();
+    let forge = FakeIssueForge::new(100);
+    let triage = forge.opened_by("stranger", "New idea", OUTSIDE_BODY);
+    forge.edited_on_forge(triage, |i| i.labels.push("needs-triage".into()));
+    let tracker = forge.opened_by("stranger", "A tracker", OUTSIDE_BODY);
+    forge.edited_on_forge(tracker, |i| i.sub_issues = 2);
+
+    run_twice(&f, &forge);
+
+    let mut filed: Vec<u64> = proposals_for_triage(&f.conn, &f.project_id)
+        .unwrap()
+        .iter()
+        .map(|t| t.proposal.payload["intake"]["number"].as_u64().unwrap())
+        .collect();
+    filed.sort();
+    assert_eq!(filed, vec![triage, tracker]);
+}

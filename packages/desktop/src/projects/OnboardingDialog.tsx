@@ -109,6 +109,7 @@ function ReportBody({
       </DialogHeader>
       <Section title="Adapter">
         {report.adapter.state === "absent" && <p className="m-0 text-small">The repository has no adapter file.</p>}
+        {report.adapter.note !== null && <p className="m-0 text-small">{report.adapter.note}</p>}
         {report.adapter.refused !== null && (
           <p className="m-0 text-small text-destructive-text">{report.adapter.refused}</p>
         )}
@@ -117,6 +118,7 @@ function ReportBody({
             <li key={line.name}>{`${line.ok ? "Passed" : "Failed"}: ${line.name}, ${line.detail}`}</li>
           ))}
         </ul>
+        {report.branch.note !== null && <p className="m-0 text-small">{report.branch.note}</p>}
         {report.branch.defaultBranch !== null && (
           <p className="m-0 text-small">{`The remote's default branch is ${report.branch.defaultBranch}.`}</p>
         )}

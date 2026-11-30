@@ -53,6 +53,8 @@ pub struct IssueView {
     /// The title of the issue's milestone.
     pub milestone: Option<String>,
     pub parent: Parent,
+    /// How many sub-issues the issue has, from the listing itself; 0 when the answer carries none.
+    pub sub_issues: u64,
 }
 
 /// The issue an issue is a sub-issue of, as one read showed it.
@@ -243,6 +245,11 @@ fn issue_views(json: &str) -> Result<(Vec<IssueView>, usize), ForgeError> {
                         .and_then(|n| n.parse().ok())
                         .map_or(Parent::NoParent, Parent::Issue),
                 },
+                sub_issues: i
+                    .get("sub_issues_summary")
+                    .and_then(|s| s.get("total"))
+                    .and_then(|t| t.as_u64())
+                    .unwrap_or(0),
             })
         })
         .collect();
@@ -658,6 +665,7 @@ pub mod fake {
                 author: author.into(),
                 milestone: None,
                 parent: Parent::NoParent,
+                sub_issues: 0,
             });
             number
         }
@@ -783,6 +791,7 @@ pub mod fake {
                 author: "flywheel-bot".into(),
                 milestone: milestone.map(str::to_string),
                 parent: Parent::NoParent,
+                sub_issues: 0,
             });
             if self.lose_next_create_reply.replace(false) {
                 return Err(ForgeError::Failed("the connection dropped".into()));
@@ -872,7 +881,27 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::github_slug;
+    use super::{github_slug, issue_views};
+
+    #[test]
+    fn a_listing_carries_the_sub_issue_total_of_each_issue() {
+        let item = |n: u64, extra: &str| {
+            format!(
+                r#"{{"number":{n},"title":"t","state":"open","updated_at":"2026-01-01T00:00:00Z"{extra}}}"#
+            )
+        };
+        let json = format!(
+            "[{},{}]",
+            item(
+                1,
+                r#","sub_issues_summary":{"total":4,"completed":1,"percent_completed":25}"#
+            ),
+            item(2, "")
+        );
+        let (views, _) = issue_views(&json).unwrap();
+        assert_eq!(views[0].sub_issues, 4);
+        assert_eq!(views[1].sub_issues, 0);
+    }
 
     #[test]
     fn it_reads_the_slug_of_a_github_remote() {
