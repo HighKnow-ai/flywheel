@@ -63,6 +63,7 @@ use crate::domain::round::{
     post_round, round_result, wait_round, AdrDraft, NewQuestion, NewRound, RoundWait,
 };
 use crate::domain::session::agent_actor_id;
+use crate::domain::shape_check::Size;
 use crate::domain::stage::{open_stage, StageKind};
 use crate::domain::story::{stories_in_epic, StoryState};
 use crate::ranking::{rank_after, rank_before, rank_between};
@@ -141,6 +142,8 @@ pub struct StoryDraft {
     pub place: Place,
     /// What it runs after (a reference) and the one-line constraint behind it.
     pub runs_after: Option<(String, String)>,
+    /// Shaping's size estimate: `S`, `M` or `L`. An `L` Story is refused by the Shape check until it is split.
+    pub size: Option<Size>,
 }
 
 /// What `propose_story_order` proposes for a Story.
@@ -307,11 +310,18 @@ impl ShapingToolCall {
                     (None, Some(_)) => anyhow::bail!("{tool}: `runs_after_reason` needs `runs_after`, the Story it runs after"),
                     (None, None) => None,
                 };
+                let size = match optional_text(args, "size") {
+                    None => None,
+                    Some(word) => Some(Size::parse(&word).with_context(|| {
+                        format!("{tool}: `size` is \"S\", \"M\" or \"L\", got {word:?}")
+                    })?),
+                };
                 Ok(ShapingToolCall::ProposeStory(StoryDraft {
                     title,
                     description,
                     place: place_of(args, tool)?,
                     runs_after,
+                    size,
                 }))
             }
             "propose_story_order" => {
@@ -564,6 +574,7 @@ fn propose_story(
         runs_after,
         // Slicing writes the criteria in its own Stage (issue #128).
         criteria: Vec::new(),
+        size: draft.size,
     };
     let agent = agent_actor_id(conn)?;
     let filed = file_proposal(

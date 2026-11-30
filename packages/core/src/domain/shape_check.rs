@@ -119,6 +119,37 @@ pub enum Size {
     L,
 }
 
+impl Size {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Size::S => "S",
+            Size::M => "M",
+            Size::L => "L",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "S" => Some(Size::S),
+            "M" => Some(Size::M),
+            "L" => Some(Size::L),
+            _ => None,
+        }
+    }
+}
+
+/// The size estimate stored on a Story, or `None` when Shaping gave none.
+pub fn story_size(conn: &Connection, story_id: &str) -> anyhow::Result<Option<Size>> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT size FROM stories WHERE id = ?1",
+            params![story_id],
+            |r| r.get(0),
+        )
+        .with_context(|| format!("Story {story_id:?} not found"))?;
+    Ok(stored.as_deref().and_then(Size::parse))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeCriterion {
     pub statement: String,
@@ -536,7 +567,7 @@ fn is_iso_date(token: &str) -> bool {
 }
 
 /// The input for a Story on the board, read from the database only, so the board lock may be held.
-/// Size, labels and open sub-issues are not stored on the board yet, and the Context packet needs git
+/// Labels and open sub-issues are not stored on the board yet, and the Context packet needs git
 /// (`context_packet_size`); a caller that knows them sets those fields before it runs the check.
 pub fn shape_input_for_story(conn: &Connection, story_id: &str) -> anyhow::Result<ShapeInput> {
     let story =
@@ -576,7 +607,7 @@ pub fn shape_input_for_story(conn: &Connection, story_id: &str) -> anyhow::Resul
         labels: Vec::new(),
         open_sub_issues: 0,
         criteria,
-        size: None,
+        size: story_size(conn, story_id)?,
         packet_tokens: None,
         fields: written_fields(conn, story_id, &known)?,
         known,

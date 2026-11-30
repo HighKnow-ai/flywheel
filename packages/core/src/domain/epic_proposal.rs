@@ -22,8 +22,11 @@ use crate::domain::authority::{grant_epic_in_tx, require, Act, Record};
 use crate::domain::check::check_for_criterion;
 use crate::domain::epic::{set_epic_state_in_tx, EpicState};
 use crate::domain::session_policy::parked_reason;
-use crate::domain::shape_check::{shape_check, shape_input_for_story, ShapeCheck, ShapeRefusal};
+use crate::domain::shape_check::{
+    shape_check, shape_input_for_story, story_size, ShapeCheck, ShapeRefusal,
+};
 use crate::domain::story::{set_story_state_in_tx, stories_in_epic, StoryState};
+use crate::domain::story_lane::{story_lane, LaneSource};
 use crate::domain::story_spend::{approve_caps_in_tx, story_spend};
 use crate::domain::unattended_shaping::{assumptions_for_epic, Assumption};
 use crate::domain::{now, record_event, EventScope};
@@ -127,6 +130,19 @@ pub struct ProposalStory {
     pub taken_by: TakenBy,
     /// What Shaping expects the Story to cost and the most it may cost; Accept approves the cap.
     pub spend: ProposalSpend,
+    /// Shaping's size estimate: `S`, `M` or `L`.
+    pub size: Option<String>,
+    /// The stored Risk lane and where it came from.
+    pub lane: Option<ProposalLane>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalLane {
+    /// `contained`, `wide` or `one_way`.
+    pub lane: String,
+    /// `shaping` (a guess from the paths the Story names) or `landing` (the real diff).
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -322,6 +338,15 @@ fn proposal_stories(conn: &Connection, epic_id: &str) -> anyhow::Result<Vec<Prop
                 line_usd: spend.line_usd,
                 cap_usd: spend.cap_usd,
             },
+            size: story_size(conn, &story.id)?.map(|s| s.as_str().to_string()),
+            lane: story_lane(conn, &story.id)?.map(|l| ProposalLane {
+                lane: l.lane.as_str().to_string(),
+                source: match l.source {
+                    LaneSource::Shaping => "shaping",
+                    LaneSource::Landing => "landing",
+                }
+                .to_string(),
+            }),
         });
     }
     let held: BTreeMap<String, (String, bool)> = rows

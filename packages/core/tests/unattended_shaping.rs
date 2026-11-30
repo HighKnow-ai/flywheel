@@ -16,11 +16,15 @@ use flywheel_core::domain::session::{
     close_session, start_shaping_session, SessionStatus, ShapingSubject,
 };
 use flywheel_core::domain::session_kind::SessionKind;
+use flywheel_core::domain::shape_check::{
+    shape_check, shape_input_for_story, ShapeCheck, ShapeRefusal, Size,
+};
 use flywheel_core::domain::shaping_tool::{
     apply_shaping_tool_call, ShapingToolCall, ShapingToolOutcome,
 };
 use flywheel_core::domain::stage::{close_stage, open_stage, StageKind};
 use flywheel_core::domain::story_blockers::{add_blocker, remove_blocker, Blocker};
+use flywheel_core::domain::story_lane::{record_shaping_lane, RiskLane};
 use flywheel_core::domain::unattended_shaping::{
     advance, assumptions_for_epic, begin_session, enter, epics_to_advance, hand_over,
     withdraw_hand_over, Advance,
@@ -550,5 +554,92 @@ fn a_withdrawn_hand_over_starts_no_session_and_only_the_developer_withdraws_it()
     assert!(
         withdraw_hand_over(&mut run.conn, &run.human, &run.epic_id).is_err(),
         "nothing left to withdraw"
+    );
+}
+
+#[test]
+fn a_size_filed_with_a_story_is_stored_and_an_l_story_fails_the_shape_check() {
+    let mut run = handed_over();
+    run.start();
+    run.call(
+        "propose_story",
+        json!({ "title": "Big slice", "description": "Does all of it; tested in all.", "size": "L" }),
+    );
+    run.call(
+        "propose_story",
+        json!({ "title": "Small slice", "description": "Does a part; tested in part.", "size": "S" }),
+    );
+    let stored: Vec<(String, String, Option<String>)> = {
+        let mut stmt = run
+            .conn
+            .prepare("SELECT id, title, size FROM stories WHERE epic_id = ?1 ORDER BY rank")
+            .unwrap();
+        stmt.query_map([&run.epic_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let sizes: Vec<(&str, Option<&str>)> = stored
+        .iter()
+        .map(|(_, title, size)| (title.as_str(), size.as_deref()))
+        .collect();
+    assert_eq!(
+        sizes,
+        [("Big slice", Some("L")), ("Small slice", Some("S"))]
+    );
+
+    let input = shape_input_for_story(&run.conn, &stored[0].0).unwrap();
+    assert_eq!(input.size, Some(Size::L));
+    match shape_check(&input) {
+        ShapeCheck::Refused(reasons) => {
+            assert!(reasons.iter().any(|r| matches!(r, ShapeRefusal::SizeL)))
+        }
+        ShapeCheck::Pass => panic!("an L Story is refused until it is split"),
+    }
+    let small = shape_input_for_story(&run.conn, &stored[1].0).unwrap();
+    assert_eq!(small.size, Some(Size::S));
+}
+
+#[test]
+fn a_size_that_is_not_s_m_or_l_is_refused() {
+    let args = json!({ "title": "A slice", "description": "Does a part.", "size": "XL" });
+    let err = ShapingToolCall::parse("propose_story", &args).unwrap_err();
+    assert!(format!("{err:#}").contains("`size`"), "{err:#}");
+}
+
+#[test]
+fn the_epic_proposal_shows_each_storys_size_and_stored_lane() {
+    let mut run = handed_over();
+    run.start();
+    run.call(
+        "propose_story",
+        json!({ "title": "Sized slice", "description": "Does a part; tested in part.", "size": "M" }),
+    );
+    run.finish();
+    advance(&mut run.conn, &run.epic_id).unwrap();
+    run.start();
+    run.criteria();
+    run.finish();
+    let story_id: String = run
+        .conn
+        .query_row(
+            "SELECT id FROM stories WHERE epic_id = ?1",
+            [&run.epic_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    record_shaping_lane(&mut run.conn, &story_id, RiskLane::Wide, "names infra/").unwrap();
+    assert_eq!(
+        advance(&mut run.conn, &run.epic_id).unwrap(),
+        Advance::Submitted
+    );
+
+    let view = epic_proposal(&run.conn, &run.epic_id).unwrap().unwrap();
+    let story = &view.stories[0];
+    assert_eq!(story.size.as_deref(), Some("M"));
+    let lane = story.lane.as_ref().expect("the stored lane is shown");
+    assert_eq!(
+        (lane.lane.as_str(), lane.source.as_str()),
+        ("wide", "shaping")
     );
 }

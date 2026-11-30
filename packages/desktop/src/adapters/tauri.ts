@@ -1419,6 +1419,10 @@ export interface ProposalStoryDto {
   takenBy: ProposalTakenByDto;
   /** What Shaping expects the Story to cost and the most it may cost (#2117); Accept approves the cap. */
   spend: { lineUsd: number | null; capUsd: number | null };
+  /** Shaping's size estimate, `S`, `M` or `L`, or `null` when it gave none. */
+  size: "S" | "M" | "L" | null;
+  /** The stored Risk lane, with `shaping` (a guess from the paths the Story names) or `landing` (the real diff). */
+  lane: { lane: "contained" | "wide" | "one_way"; source: "shaping" | "landing" } | null;
 }
 
 /** A two-way question unattended Shaping answered with its recommendation. */

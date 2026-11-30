@@ -36,6 +36,8 @@ function story(key: string, extra: Partial<ProposalStoryDto> = {}): ProposalStor
     choice: null,
     takenBy: "autopilot",
     spend: { lineUsd: null, capUsd: null },
+    size: null,
+    lane: null,
     ...extra,
   };
 }
@@ -143,6 +145,21 @@ describe("the Epic Proposal view", () => {
     expect(rows[1]).toHaveTextContent("$2.00 of $8.00 cap");
     expect(rows[2]).toHaveTextContent("No line of $3.50 cap");
     expect(rows[3]).toHaveTextContent("No cap");
+  });
+
+  it("shows each Story's size and Risk lane in the table, and says so when it has none", () => {
+    const guessed = story("FLY-8", { size: "S", lane: { lane: "contained", source: "shaping" } });
+    const read = story("FLY-9", { size: "M", lane: { lane: "wide", source: "landing" } });
+    renderView(proposal({ stories: [guessed, read, clean], exceptions: [], waves: [[guessed.id, read.id, clean.id]] }));
+
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(screen.getByRole("columnheader", { name: "Size" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "Lane" })).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent("S");
+    expect(rows[1]).toHaveTextContent("Contained · guessed");
+    expect(rows[2]).toHaveTextContent("Wide · read from the diff");
+    expect(rows[3]).toHaveTextContent("No size");
+    expect(rows[3]).toHaveTextContent("No lane yet");
   });
 
   it("leads with the verdict, then a card per exception, then the Stories and the waves", () => {

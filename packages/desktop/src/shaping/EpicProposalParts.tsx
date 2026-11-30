@@ -123,6 +123,18 @@ function SpendLine({ spend }: { spend: ProposalStoryDto["spend"] }) {
   );
 }
 
+const LANE_WORDS = { contained: "Contained", wide: "Wide", one_way: "One-way" } as const;
+
+function LaneCell({ lane }: { lane: ProposalStoryDto["lane"] }) {
+  if (lane === null) return <span className="text-muted-foreground">No lane yet</span>;
+  return (
+    <span>
+      {LANE_WORDS[lane.lane]}
+      <span className="text-muted-foreground"> · {lane.source === "shaping" ? "guessed" : "read from the diff"}</span>
+    </span>
+  );
+}
+
 function StoryRow({ story }: { story: ProposalStoryDto }) {
   const [open, setOpen] = useState(false);
   const missing = story.checks < story.criteria.length;
@@ -148,6 +160,10 @@ function StoryRow({ story }: { story: ProposalStoryDto }) {
         <td className={cn("px-3 py-2 tabular-nums", missing && "font-semibold text-destructive-text")}>
           {story.checks}/{story.criteria.length}
         </td>
+        <td className="px-3 py-2">{story.size ?? <span className="text-muted-foreground">No size</span>}</td>
+        <td className="px-3 py-2">
+          <LaneCell lane={story.lane} />
+        </td>
         <td className="px-3 py-2 tabular-nums">
           <SpendLine spend={story.spend} />
         </td>
@@ -157,7 +173,7 @@ function StoryRow({ story }: { story: ProposalStoryDto }) {
       </tr>
       {open && (
         <tr className="bg-muted">
-          <td colSpan={5} className="px-10 py-2">
+          <td colSpan={7} className="px-10 py-2">
             <ul className="m-0 grid list-none gap-1.5 p-0">
               {story.criteria.map((c) => (
                 <li key={c.id} className="grid gap-0.5">
@@ -189,6 +205,8 @@ export function StoryTable({ stories }: { stories: ProposalStoryDto[] }) {
             <th className="px-3 py-2 font-semibold">Story</th>
             <th className="px-3 py-2 font-semibold">Wave</th>
             <th className="px-3 py-2 font-semibold">Checks</th>
+            <th className="px-3 py-2 font-semibold">Size</th>
+            <th className="px-3 py-2 font-semibold">Lane</th>
             <th className="px-3 py-2 font-semibold">Spend</th>
             <th className="px-3 py-2 font-semibold">Who</th>
           </tr>

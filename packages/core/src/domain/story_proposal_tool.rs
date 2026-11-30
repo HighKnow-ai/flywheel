@@ -282,6 +282,7 @@ fn to_new_proposal<'a>(
                 rank: None,
                 runs_after: None,
                 criteria: criteria.clone(),
+                size: None,
             };
             (
                 ProposalVerb::Create,

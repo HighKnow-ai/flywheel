@@ -396,6 +396,7 @@ export const SHAPING_TOOL_DEFINITIONS = [
         before: { type: "string", description: "A Story key or a New Story's proposal_id: it comes right before that one." },
         runs_after: { type: "string", description: "A Story key or a New Story's proposal_id it must run after." },
         runs_after_reason: { type: "string", maxLength: 500, description: "One line: the constraint, such as \"shares `FeedRow.tsx`\"." },
+        size: { type: "string", enum: ["S", "M", "L"], description: "Your size estimate of the slice: S, M or L. An L Story is refused until it is split, so split it before you propose it. Name the paths it touches in the description: the Risk lane is guessed from them." },
       },
       required: ["title", "description"],
     },

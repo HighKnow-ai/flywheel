@@ -27,6 +27,7 @@ Write in ASD-STE100 Simplified Technical English. Cover one flow in each doc.
 | An Epic Proposal is accepted | [epic-proposal.md](epic-proposal.md) | `packages/desktop/e2e/flows/epic-proposal.spec.ts` |
 | Autopilot is withdrawn from an Epic | [autopilot-withdraw.md](autopilot-withdraw.md) | `packages/desktop/e2e/flows/autopilot-withdraw.spec.ts` |
 | Autopilot lands an Epic | [autopilot-epic.md](autopilot-epic.md) | `packages/desktop/e2e/flows/autopilot-epic.spec.ts` |
+| An Epic is shaped unattended | [unattended-shaping.md](unattended-shaping.md) | `packages/desktop/e2e/flows/unattended-shaping.spec.ts` |
 
 ## Participants
 

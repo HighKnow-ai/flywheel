@@ -2,6 +2,9 @@
  * Boards the flows start from, written through the app's own commands, as the UI would write them
  * (and as `uat_review_ops seed-review` and `uat_shaping_ops` write them for the UAT scripts).
  */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import type { Core } from "./core";
 
 interface Id {
@@ -195,6 +198,47 @@ export async function seedShapingBoard(core: Core): Promise<Board> {
     title: "Parse a file with a bad line",
   });
   return { ...base, epicId: epic.id, epicKey: epic.key ?? "" };
+}
+
+const LANE_ADAPTER = `#!/bin/sh
+[ "$1" = lane ] || exit 2
+shift
+for p in "$@"; do
+  case "$p" in
+    infra/*) echo '{"lane":"wide","rule":"names a path under infra/"}'; exit 0 ;;
+  esac
+done
+echo '{"lane":"contained","rule":"names paths under src/ only"}'
+`;
+
+/**
+ * The shaping board with a lane command, as production gets one: `.flywheel/adapter.json` is committed to the
+ * default branch, here with a script that calls a path under `infra/` wide and any other contained, before the
+ * project is registered.
+ */
+export async function seedLaneShapingBoard(core: Core): Promise<Board> {
+  const dir = path.join(core.repo, ".flywheel");
+  fs.mkdirSync(dir, { recursive: true });
+  const command = "sh .flywheel/adapter.sh";
+  fs.writeFileSync(
+    path.join(dir, "adapter.json"),
+    JSON.stringify({ version: 1, entry: command, landing: `${command} land`, lane: `${command} lane` }),
+  );
+  fs.writeFileSync(path.join(dir, "adapter.sh"), LANE_ADAPTER);
+  const git = (...args: string[]) =>
+    execFileSync("git", [
+      "-C",
+      core.repo,
+      "-c",
+      "user.name=Flywheel e2e",
+      "-c",
+      "user.email=e2e@flywheel.test",
+      ...args,
+    ]);
+  git("add", ".flywheel/adapter.json", ".flywheel/adapter.sh");
+  git("commit", "-m", "Add the adapter");
+  git("push", "origin", "main");
+  return seedShapingBoard(core);
 }
 
 /**

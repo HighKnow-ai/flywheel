@@ -57,6 +57,8 @@ export function flow(title: string, spec: FlowSpec, body: (ctx: FlowContext) => 
     if (spec.expectFailure) test.fail();
     const core = await startCore({ agentScript: spec.agentScript, layout: spec.layout, env: spec.agentEnv });
     let current = core;
+    // testInfo.status still reads "passed" inside the test's own finally, so the outcome is caught here.
+    let failed = false;
     try {
       await spec.seed(core);
       await core.resetTrace();
@@ -85,10 +87,14 @@ export function flow(title: string, spec: FlowSpec, body: (ctx: FlowContext) => 
         },
       });
       await verifyTrace(core, spec.doc, specFile, testInfo);
+    } catch (e) {
+      failed = true;
+      throw e;
     } finally {
-      await attachCoreArtifacts(current, testInfo);
+      const asExpected = failed === Boolean(spec.expectFailure);
+      await attachCoreArtifacts(current, testInfo, !asExpected);
       await current.stop();
-      if (testInfo.status === testInfo.expectedStatus) {
+      if (asExpected) {
         // A process that still writes must not fail a flow that passed: the folder stays, and the report
         // names what holds it (`scratch.ts`).
         const kept = await removeScratch(path.dirname(core.root));
@@ -114,14 +120,14 @@ async function verifyTrace(core: Core, doc: string, specFile: string, testInfo: 
   expect(failure, failure ?? "").toBeNull();
 }
 
-async function attachCoreArtifacts(core: Core, testInfo: TestInfo): Promise<void> {
+async function attachCoreArtifacts(core: Core, testInfo: TestInfo, unexpected: boolean): Promise<void> {
   await testInfo.attach("core-trace.jsonl", {
     body: JSON.stringify(core.trace(), null, 1),
     contentType: "application/json",
   });
   await testInfo.attach("core.log", { body: core.log(), contentType: "text/plain" });
   // The reporter cuts an attachment to one line, so a failing flow prints the core's last lines itself.
-  if (testInfo.status !== testInfo.expectedStatus) {
+  if (unexpected) {
     const lines = core.log().split("\n").slice(-80);
     process.stdout.write(`${lines.map((line) => `core.log| ${line}`).join("\n")}\n`);
     process.stdout.write(boardDump(core.root));

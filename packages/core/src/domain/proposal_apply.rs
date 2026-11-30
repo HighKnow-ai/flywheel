@@ -60,6 +60,7 @@ use crate::domain::milestone::{
     update_milestone_in_tx, MilestoneState,
 };
 use crate::domain::proposal::{ProposalTarget, ProposalVerb};
+use crate::domain::shape_check::Size;
 use crate::domain::story::{
     create_story_in_tx, set_runs_after_in_tx, set_story_rank_in_tx, set_story_state_in_tx,
     update_story_in_tx, StoryState,
@@ -831,6 +832,8 @@ pub struct NewStory {
     /// session's follow-up Story carries at least one; a slicing Proposal carries none, since shaping
     /// writes the criteria in its own Stage.
     pub criteria: Vec<NewStoryCriterion>,
+    /// Shaping's size estimate, stored on the Story when the Proposal is accepted.
+    pub size: Option<Size>,
 }
 
 /// One Acceptance criterion a New Story carries (issue #166): its statement, and the Check command
@@ -946,12 +949,20 @@ impl NewStory {
             (None, None) => None,
         };
         let criteria = NewStoryCriterion::list_from(payload.get("criteria"))?;
+        let size = match text("size") {
+            None => None,
+            Some(word) => Some(
+                Size::parse(word)
+                    .with_context(|| format!("a Story's `size` is S, M or L, got {word:?}"))?,
+            ),
+        };
         Ok(NewStory {
             title: title.to_string(),
             description: description.map(str::to_string),
             rank: rank.map(str::to_string),
             runs_after,
             criteria,
+            size,
         })
     }
 
@@ -969,6 +980,9 @@ impl NewStory {
             "runs_after_proposal_id": proposal,
             "runs_after_reason": reason,
         });
+        if let Some(size) = self.size {
+            payload["size"] = json!(size.as_str());
+        }
         if !self.criteria.is_empty() {
             payload["criteria"] = Value::Array(
                 self.criteria
@@ -1402,6 +1416,13 @@ fn apply_new_story(
         params![created.id, accepted.id],
     )
     .context("failed to record the Story the Proposal created")?;
+    if let Some(size) = story.size {
+        tx.execute(
+            "UPDATE stories SET size = ?1 WHERE id = ?2",
+            params![size.as_str(), created.id],
+        )
+        .context("failed to store the Story's size")?;
+    }
     if let Some(intake) = crate::domain::intake::Intake::of(payload) {
         crate::domain::intake::adopt_in_tx(tx, accepted.project_id, &created.id, intake.number)?;
     }
