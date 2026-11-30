@@ -6,6 +6,41 @@ user would recognise. Releases up to v0.1.2 are described on their release pages
 
 ## Unreleased
 
+- **Autopilot.** When you accept an Epic Proposal, you grant Autopilot that Epic's Stories. Autopilot
+  starts them, batches the Stories that are ready, and lands each Batch through your forge with no
+  click. When a Batch goes red, Autopilot removes the Story that broke it and lands the rest. Each
+  run, check and decision is written to the Run ledger. The board shows what Autopilot does in its
+  band, and what waits on you under Needs you.
+- **Spend caps.** Each Story has a spend line and a cap, approved with its Epic. A session gets
+  the budget that is left. Autopilot skips a Story whose cap is spent and says so.
+- **Unattended Shaping.** After Ideation, you can hand an Epic in Shaping to Autopilot. It answers
+  each two-way question with its recommendation and lists each answer as an assumption on the Epic
+  Proposal. A one-way question still waits for you. Only you can withdraw a hand-over.
+- **A Story has a size and a Risk lane.** Shaping estimates each Story as S, M or L, and the Shape
+  check splits an L. Shaping guesses each Story's Risk lane from the paths it names, and the landing
+  check reads it again from the real diff. The Epic Proposal shows each Story's size and lane.
+- **Story blockers.** A Story can wait on another Story or Epic, and Autopilot starts it only after
+  them.
+- **A foggy idea** becomes a Milestone in Shaping. Its research questions run as Quick Stories, and
+  their answers feed the Milestone's shaping.
+- **The Issue mirror.** A project can mirror its Stories, Epics and Milestones to GitHub issues, and
+  take new issues in as Intake Proposals. A Landing's pull request carries a `Refs #N` line for each
+  mirrored Story.
+- **Onboarding.** A project's menu opens an onboarding report: the adapter's self-test, the sandbox
+  policy, the Conventions, the hook wiring, and the open issues it would adopt. It changes nothing
+  until you accept it, and it applies only what it showed you. It does not adopt trackers, wayfinder
+  issues, or issues labelled `ready-for-human`, `needs-info`, `needs-triage` or `wontfix`.
+- **`.flywheel/adapter.json`** names a project's adapter: its JSON entry, its landing command and
+  its lane command. Flywheel reads it from the default branch as committed. A change to it is
+  one-way, so Autopilot never merges one.
+- **The retro pass** reads the Run ledger once a week and after each Escalation, and files at most
+  three learning-edge Proposals, each citing its evidence. One of them compares Story sizes with how
+  long their sessions took.
+- Each session's turns and duration show in the Run ledger.
+- Fixed: a Story could stay Running with no session behind it, holding Autopilot's start slot, when
+  its agent handed off very quickly or the database was busy.
+- Fixed: a release is published only once its tag resolves.
+
 ## 0.3.2 — 2026-11-27
 
 - Merge now lands a Story by pull request by default. Each project has a landing mode: a pull
