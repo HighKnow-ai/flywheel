@@ -6,6 +6,8 @@ user would recognise. Releases up to v0.1.2 are described on their release pages
 
 ## Unreleased
 
+## 0.4.0 — 2026-11-30
+
 - **Autopilot.** When you accept an Epic Proposal, you grant Autopilot that Epic's Stories. Autopilot
   starts them, batches the Stories that are ready, and lands each Batch through your forge with no
   click. When a Batch goes red, Autopilot removes the Story that broke it and lands the rest. Each
