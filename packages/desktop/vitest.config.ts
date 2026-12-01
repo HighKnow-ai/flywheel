@@ -7,6 +7,9 @@ export default defineConfig({
   plugins: [react()],
   // The `@/` import alias shadcn/ui's generated components use (ADR 0004); `vite.config.ts` declares the same.
   resolve: { alias: { "@": decodeURIComponent(new URL("./src", import.meta.url).pathname) } },
+  // The flywheel root. The public repository has no workspace file, so Vite would allow only this
+  // package there and refuse a test's `?raw` read of the core's source.
+  server: { fs: { allow: [decodeURIComponent(new URL("../..", import.meta.url).pathname)] } },
   test: {
     environment: "jsdom",
     // The real-browser arm (`vitest.browser.config.ts`) owns these. They import `vitest/browser`,
