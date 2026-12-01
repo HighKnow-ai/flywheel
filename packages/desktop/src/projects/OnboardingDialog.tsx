@@ -107,6 +107,7 @@ function ReportBody({
             : "This is a dry run. Nothing is written until you accept, and accepting applies only what is listed here."}
         </DialogDescription>
       </DialogHeader>
+      {report.folderNote !== null && <p className="m-0 text-small">{report.folderNote}</p>}
       <Section title="Adapter">
         {report.adapter.state === "absent" && <p className="m-0 text-small">The repository has no adapter file.</p>}
         {report.adapter.note !== null && <p className="m-0 text-small">{report.adapter.note}</p>}
@@ -147,8 +148,10 @@ function ReportBody({
         <p className="m-0 text-small">
           {report.hooks.pending
             ? `Found ${report.hooks.manager} (${report.hooks.location}). A prepare-only Story "${report.hooks.storyTitle}" would be created.`
-            : `Found ${report.hooks.manager}. The hook Story is already on the board.`}
+            : `Found ${report.hooks.manager}. ${report.hooks.wired === null && report.hooks.note === null ? "The hook Story is already on the board." : "No hook Story is needed."}`}
         </p>
+        {report.hooks.wired !== null && <p className="m-0 text-small">{report.hooks.wired}</p>}
+        {report.hooks.note !== null && <p className="m-0 text-small">{report.hooks.note}</p>}
       </Section>
       <Section title="Shape check and Risk lanes">
         <p className="m-0 text-small">{`Autopilot could take ${takeable.length} of ${report.work.length} Stories.`}</p>

@@ -9,10 +9,12 @@ use std::process::Command;
 use common::seeded_git_project;
 use flywheel_core::domain::actor::system_actor;
 use flywheel_core::domain::adapter_config::ADAPTER_FILE;
+use flywheel_core::domain::hook_wiring::hook_marker;
 use flywheel_core::domain::issue_mirror::{set_settings, MirrorSettings};
 use flywheel_core::domain::onboarding::{
     accept_onboarding, dry_run, inputs, read_outside, AdapterProbe, Inputs, Outside,
 };
+use flywheel_core::git_hooks::hooks_dir_for_repo;
 use flywheel_core::issue_forge::fake::FakeIssueForge;
 use rusqlite::Connection;
 
@@ -60,7 +62,20 @@ struct Fixture {
     hooks: tempfile::TempDir,
 }
 
+/// `hooks_dir_for_repo` reads this variable and creates the directory it names; the real one is the
+/// Developer's own. Set once, before any fixture exists; each project's hooks directory has its own id.
+fn scratch_runtime_dir() {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = tempfile::tempdir().unwrap();
+        // SAFETY: every test reaches this before it reads the variable, and it is set exactly once.
+        unsafe { std::env::set_var("FLYWHEEL_RUNTIME_DIR", dir.path()) };
+        dir
+    });
+}
+
 fn fixture() -> Fixture {
+    scratch_runtime_dir();
     let (mut conn, actor, project, repo) = seeded_git_project();
     let path = repo.path();
     std::fs::create_dir_all(path.join(".flywheel")).unwrap();
@@ -308,5 +323,161 @@ fn a_default_branch_that_was_not_read_says_why() {
     assert!(
         note.starts_with("The default branch was not read from origin:"),
         "{note}"
+    );
+}
+
+fn hook_story_count(conn: &Connection) -> i64 {
+    conn.query_row(
+        "SELECT count(*) FROM stories WHERE title LIKE 'Wire Flywheel%'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// Accept the report as shown, with a hook writer that must not run.
+fn accept_without_hook_scripts(f: &mut Fixture, report_digest: &str) {
+    let out = outside(f, false);
+    let refuse = |_: &str| -> anyhow::Result<PathBuf> { panic!("no hook script is written") };
+    accept_onboarding(
+        &mut f.conn,
+        &f.actor,
+        &f.inputs,
+        &out,
+        report_digest,
+        &refuse,
+    )
+    .unwrap();
+}
+
+#[test]
+fn hooks_that_run_through_core_hooks_path_need_no_hook_story() {
+    let mut f = fixture();
+    let ours = hooks_dir_for_repo(&f.inputs.project_id).unwrap();
+    std::fs::create_dir_all(&ours).unwrap();
+    git(
+        f._repo.path(),
+        &["config", "core.hooksPath", ours.to_str().unwrap()],
+    );
+    let report = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert!(!report.hooks.pending);
+    assert!(report
+        .hooks
+        .wired
+        .as_deref()
+        .unwrap()
+        .contains("core.hooksPath"));
+    assert_eq!(report.hooks.note, None);
+    accept_without_hook_scripts(&mut f, &report.digest);
+    assert_eq!(hook_story_count(&f.conn), 0);
+}
+
+#[test]
+fn a_lefthook_file_that_names_flywheel_is_wired_and_one_that_does_not_gets_a_story() {
+    let mut f = fixture();
+    let unwired = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert!(unwired.hooks.pending);
+    assert_eq!((unwired.hooks.wired, unwired.hooks.note), (None, None));
+
+    std::fs::write(
+        f._repo.path().join("lefthook.yml"),
+        format!(
+            "pre-push:\n  commands:\n    gate:\n      run: $HOME/x/{pre}\ncommit-msg:\n  commands:\n    trailer:\n      run: ~/y/{msg} {{1}}\n",
+            pre = hook_marker(&f.inputs.project_id, "pre-push"),
+            msg = hook_marker(&f.inputs.project_id, "commit-msg"),
+        ),
+    )
+    .unwrap();
+    let report = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert!(!report.hooks.pending);
+    assert!(report
+        .hooks
+        .wired
+        .as_deref()
+        .unwrap()
+        .contains("lefthook.yml"));
+    accept_without_hook_scripts(&mut f, &report.digest);
+    assert_eq!(hook_story_count(&f.conn), 0);
+}
+
+#[test]
+fn plain_git_hooks_that_are_not_flywheels_get_a_note_and_no_story() {
+    let mut f = fixture();
+    std::fs::remove_file(f._repo.path().join("lefthook.yml")).unwrap();
+    let hooks = f._repo.path().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(hooks.join("pre-push"), "#!/bin/sh\nexit 0\n").unwrap();
+    let report = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert_eq!(report.hooks.manager, "plain git hooks");
+    assert!(!report.hooks.pending);
+    assert_eq!(report.hooks.wired, None);
+    let note = report.hooks.note.unwrap();
+    assert!(note.contains("pre-push hook already exists"), "{note}");
+    accept_without_hook_scripts(&mut f, &report.digest);
+    assert_eq!(hook_story_count(&f.conn), 0);
+
+    git(f._repo.path(), &["config", "core.hooksPath", "elsewhere"]);
+    let other = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert!(other
+        .hooks
+        .note
+        .unwrap()
+        .contains("core.hooksPath is set to"));
+    assert!(!other.hooks.pending);
+}
+
+#[test]
+fn a_project_that_is_a_folder_of_its_repository_says_so() {
+    let mut f = fixture();
+    let top = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    assert_eq!(top.folder_note, None);
+
+    let sub = f._repo.path().join("apps/web");
+    std::fs::create_dir_all(&sub).unwrap();
+    f.inputs.repo = sub;
+    let report = dry_run(&f.conn, &f.inputs, &outside(&f, false)).unwrap();
+    let note = report.folder_note.unwrap();
+    assert!(note.contains("`apps/web`"), "{note}");
+    assert!(
+        note.contains("The adapter file, the hook manager and the Conventions"),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_lefthook_file_that_mentions_flywheel_in_other_ways_is_not_wired() {
+    let mut f = fixture();
+    std::fs::write(
+        f._repo.path().join("lefthook.yml"),
+        "pre-push:\n  commands:\n    boundary:\n      glob: \"flywheel/**\"\n      run: scripts/check-flywheel-boundary.sh\n",
+    )
+    .unwrap();
+    let out = outside(&f, false);
+    let report = dry_run(&f.conn, &f.inputs, &out).unwrap();
+    assert!(report.hooks.pending);
+    assert_eq!(report.hooks.wired, None);
+    let dir = tempfile::tempdir().unwrap();
+    let write = write_hooks(dir.path());
+    accept_onboarding(
+        &mut f.conn,
+        &f.actor,
+        &f.inputs,
+        &out,
+        &report.digest,
+        &write,
+    )
+    .unwrap();
+    assert_eq!(hook_story_count(&f.conn), 1);
+    let check: String = f
+        .conn
+        .query_row(
+            "SELECT command FROM checks WHERE command LIKE 'grep -qF%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        check.contains(&format!("git-hooks/{}/pre-push", f.inputs.project_id)),
+        "{check}"
     );
 }

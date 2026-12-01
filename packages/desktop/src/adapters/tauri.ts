@@ -1267,7 +1267,19 @@ export interface OnboardingReportDto {
     adrFolder: string | null;
     exemptAdrs: number;
   };
-  hooks: { manager: string; location: string; hooksDir: string | null; storyTitle: string; pending: boolean };
+  hooks: {
+    manager: string;
+    location: string;
+    hooksDir: string | null;
+    storyTitle: string;
+    /** How Flywheel's hooks already run, when they do. */
+    wired: string | null;
+    /** Why Flywheel's hooks are not installed and no Story can wire them. */
+    note: string | null;
+    pending: boolean;
+  };
+  /** Set when the project is a folder of a larger repository. */
+  folderNote: string | null;
   work: { key: string; title: string; lane: string; takeable: boolean; refusals: string[] }[];
   adoption: { number: number; title: string; becomes: string; skipped: boolean }[];
   issuesNote: string | null;

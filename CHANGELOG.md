@@ -6,6 +6,14 @@ user would recognise. Releases up to v0.1.2 are described on their release pages
 
 ## Unreleased
 
+- Fixed: onboarding no longer creates the hook Story when Flywheel's hooks already run, through
+  `core.hooksPath` or through the hook manager's own files. For plain git hooks it creates no Story at
+  all, because `.git/hooks` is outside version control. The report says how the hooks run, or why they
+  are not installed.
+- The onboarding report says when a project is a folder of a larger repository. It names the folder and
+  the repository, and says that the adapter file, the hook manager and the Conventions are read from
+  that folder.
+
 ## 0.4.0 — 2026-11-30
 
 - **Autopilot.** When you accept an Epic Proposal, you grant Autopilot that Epic's Stories. Autopilot

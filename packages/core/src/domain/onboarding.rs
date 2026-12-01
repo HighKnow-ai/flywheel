@@ -28,7 +28,10 @@ use crate::domain::adapter_config::{
 use crate::domain::authority::{require, Act, Record};
 use crate::domain::convention::{conventions_for_project, discover_conventions, Convention};
 use crate::domain::convention_adr::{adr_folder, read_adrs};
-use crate::domain::hook_wiring::{create_hook_story, detect_hook_manager, HOOK_STORY_TITLE};
+use crate::domain::hook_state::{folder_note, read_hook_wiring, HookWiring};
+use crate::domain::hook_wiring::{
+    create_hook_story, detect_hook_manager, HookManager, HOOK_STORY_TITLE,
+};
 use crate::domain::issue_adoption::{adopt_issues, open_issues, plan_adoption, Plan};
 use crate::domain::issue_mirror::mirror_target;
 use crate::domain::permission_rule::rules_for_project;
@@ -111,6 +114,9 @@ pub struct Outside {
     pub issues: Vec<IssueView>,
     /// Why the open issues were not read, when they were not.
     pub issues_note: Option<String>,
+    pub hook_wiring: HookWiring,
+    /// Set when the project is a folder of a larger repository.
+    pub folder_note: Option<String>,
 }
 
 /// Read the repository, the remote, the adapter's commands and the open issues. No connection.
@@ -138,6 +144,8 @@ pub fn read_outside(inputs: &Inputs, forge: &dyn IssueForge, probe: &dyn Adapter
         self_test,
         issues,
         issues_note,
+        hook_wiring: read_hook_wiring(&inputs.project_id, &inputs.repo),
+        folder_note: folder_note(&inputs.repo),
     }
 }
 
@@ -292,17 +300,32 @@ pub struct HookReport {
     pub location: String,
     pub hooks_dir: Option<String>,
     pub story_title: String,
-    /// The Story is not on the board yet.
+    /// How Flywheel's hooks already run, when they do.
+    pub wired: Option<String>,
+    /// Why Flywheel's hooks are not installed and no Story can wire them.
+    pub note: Option<String>,
+    /// The Story is not on the board yet, and the hooks are not wired.
     pub pending: bool,
 }
 
-fn hook_report(conn: &Connection, inputs: &Inputs) -> anyhow::Result<HookReport> {
+fn hook_report(
+    conn: &Connection,
+    inputs: &Inputs,
+    outside: &Outside,
+) -> anyhow::Result<HookReport> {
     let (manager, location) = detect_hook_manager(&inputs.repo);
     let exists: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM stories WHERE project_id = ?1 AND title = ?2 AND state != 'dropped')",
         params![inputs.project_id, HOOK_STORY_TITLE],
         |r| r.get(0),
     )?;
+    let (wired, note, pending) = match &outside.hook_wiring {
+        HookWiring::Wired(how) => (Some(how.clone()), None, false),
+        HookWiring::Unwired(note) if manager == HookManager::PlainGit => {
+            (None, note.clone(), false)
+        }
+        HookWiring::Unwired(_) => (None, None, !exists),
+    };
     Ok(HookReport {
         manager: manager.as_str().to_string(),
         location,
@@ -310,7 +333,9 @@ fn hook_report(conn: &Connection, inputs: &Inputs) -> anyhow::Result<HookReport>
             .ok()
             .map(|d| d.display().to_string()),
         story_title: HOOK_STORY_TITLE.to_string(),
-        pending: !exists,
+        wired,
+        note,
+        pending,
     })
 }
 
@@ -434,6 +459,8 @@ pub struct OnboardingReport {
     pub sandbox: SandboxReport,
     pub conventions: ConventionsReport,
     pub hooks: HookReport,
+    /// The project is a folder of a larger repository. A note only: it is not in the digest.
+    pub folder_note: Option<String>,
     pub work: Vec<WorkLine>,
     pub adoption: Vec<AdoptionLine>,
     pub issues_note: Option<String>,
@@ -460,7 +487,7 @@ pub fn dry_run(
         .as_deref()
         .is_some_and(|b| b != inputs.stored_branch);
     let conventions = conventions_report(conn, inputs)?;
-    let hooks = hook_report(conn, inputs)?;
+    let hooks = hook_report(conn, inputs, outside)?;
     let adoption = adoption_report(conn, project_id, outside)?;
 
     let pending = serde_json::json!({
@@ -494,6 +521,7 @@ pub fn dry_run(
         sandbox: sandbox_report(conn, project_id)?,
         conventions,
         hooks,
+        folder_note: outside.folder_note.clone(),
         work: work_report(conn, project_id)?,
         adoption,
         issues_note: outside.issues_note.clone(),

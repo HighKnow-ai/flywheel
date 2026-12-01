@@ -119,15 +119,26 @@ pub fn hook_task_text(manager: HookManager, location: &str, hooks_dir: &str) -> 
     format!("Wire Flywheel's hooks into {}. {how}", manager.as_str())
 }
 
+/// The text that names Flywheel's script `hook` for `project_id` in a manager's file, whichever way
+/// the runtime directory before it is spelled.
+pub fn hook_marker(project_id: &str, hook: &str) -> String {
+    format!("git-hooks/{project_id}/{hook}")
+}
+
 /// A check that the manager's own file names Flywheel's scripts.
-fn hook_check(manager: HookManager, location: &str) -> String {
+fn hook_check(manager: HookManager, location: &str, project_id: &str) -> String {
+    let grep =
+        |hook: &str, file: &str| format!("grep -qF '{}' {file}", hook_marker(project_id, hook));
     match manager {
-        HookManager::Lefthook => format!("grep -q 'flywheel' {location}"),
-        HookManager::Husky => format!(
-            "grep -q 'flywheel' {location}/pre-push && grep -q 'flywheel' {location}/commit-msg"
+        HookManager::Lefthook => format!(
+            "{} && {}",
+            grep("pre-push", location),
+            grep("commit-msg", location)
         ),
-        HookManager::PlainGit => format!(
-            "grep -q 'flywheel' {location}/pre-push && grep -q 'flywheel' {location}/commit-msg"
+        HookManager::Husky | HookManager::PlainGit => format!(
+            "{} && {}",
+            grep("pre-push", &format!("{location}/pre-push")),
+            grep("commit-msg", &format!("{location}/commit-msg"))
         ),
     }
 }
@@ -176,7 +187,7 @@ pub fn create_hook_story(
         conn,
         actor_id,
         &criterion.id,
-        &hook_check(manager, &location),
+        &hook_check(manager, &location, project_id),
         None,
     )?;
     add_task(

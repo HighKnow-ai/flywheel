@@ -32,6 +32,7 @@ pub mod epic_proposal;
 pub mod event;
 pub mod foggy_milestone;
 pub mod handoff;
+pub mod hook_state;
 pub mod hook_wiring;
 pub mod intake;
 pub mod issue_adoption;

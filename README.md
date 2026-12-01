@@ -45,28 +45,13 @@ gh attestation verify Flywheel_0.1.4_aarch64.dmg --repo HighKnow-ai/flywheel \
 
 To also require that the file was built from a particular release tag, add `--source-ref refs/tags/v0.1.4`.
 
-An attestation proves where a file was built. It is not an Apple signature, so macOS still blocks the app the first time you open it, as the next section explains.
+An attestation proves where a file was built. The Apple signature and notarisation, in the next section, are what let macOS open the app.
 
-### Opening a downloaded release (it is not signed)
+### Opening a downloaded release
 
-Flywheel is not signed with an Apple Developer ID and is not notarized, so macOS blocks the app the first time you open it. The first two releases, `v0.1.0` and `v0.1.1`, are marked **Pre-release** on GitHub for that reason.
+From `v0.3.2`, the `.dmg` is signed with HighKnow's Apple Developer ID and notarised by Apple. Drag `Flywheel.app` into `/Applications` and open it as usual: macOS checks the signature and opens it.
 
-If you downloaded the `.dmg` in a browser, macOS says that **"Flywheel.app is damaged and can't be opened"** and offers only **Move to Trash** and **Cancel**. The app is not damaged. There is no Open button, so right-click and Open does not help.
-
-To open it:
-
-1. Drag `Flywheel.app` from the `.dmg` into `/Applications`.
-2. In Terminal, remove the quarantine mark that your browser put on the download:
-
-   ```bash
-   xattr -cr /Applications/Flywheel.app
-   ```
-
-3. Open Flywheel as usual.
-
-Only do this for a build you downloaded from this repository's releases page. The command removes a macOS safety check for that one app.
-
-This was observed on one Mac (macOS 26). Other macOS versions may word the dialog differently.
+Releases before `v0.3.2` are not signed, and macOS says that **"Flywheel.app is damaged and can't be opened"**. Download a later release instead.
 
 ## Prerequisites
 

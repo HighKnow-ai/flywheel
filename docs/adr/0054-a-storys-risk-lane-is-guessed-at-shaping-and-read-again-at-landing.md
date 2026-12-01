@@ -20,7 +20,6 @@ Autopilot must not batch a wide Story with others, or merge a one-way one (issue
 
 ## Known deviations
 
-- The lane command is a project column with a setter (`set_lane_command`) and no command or screen to set it. (#2115)
 - A one-way Story is held by the plan, by the Batch's own admission check and by `land_singly`, not by Authority: `Act::Merge` still refuses only a prepare-only Story. (#2115)
 
 ## Enforced by

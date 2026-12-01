@@ -43,7 +43,16 @@ const report: OnboardingReportDto = {
     adrFolder: "docs/decisions",
     exemptAdrs: 3,
   },
-  hooks: { manager: "lefthook", location: "lefthook.yml", hooksDir: "/x", storyTitle: "Wire hooks", pending: true },
+  hooks: {
+    manager: "lefthook",
+    location: "lefthook.yml",
+    hooksDir: "/x",
+    storyTitle: "Wire hooks",
+    wired: null,
+    note: null,
+    pending: true,
+  },
+  folderNote: null,
   work: [
     { key: "HK-1", title: "Fine", lane: "contained", takeable: true, refusals: [] },
     { key: "HK-2", title: "Vague", lane: "wide", takeable: false, refusals: ["It has no criterion."] },
@@ -115,6 +124,41 @@ describe("OnboardingDialog (issue #2119, decision #2092)", () => {
     });
     renderDialog();
     expect(await screen.findByText(/was not read from origin: no remote/)).toBeInTheDocument();
+  });
+
+  it("says how Flywheel's hooks run and asks for no hook Story", async () => {
+    reportMock.mockResolvedValue({
+      ...report,
+      hooks: { ...report.hooks, pending: false, wired: "Flywheel's hooks run through core.hooksPath (/x)." },
+    });
+    renderDialog();
+    expect(await screen.findByText(/hooks run through core\.hooksPath/)).toBeInTheDocument();
+    expect(screen.queryByText(/would be created/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/already on the board/)).not.toBeInTheDocument();
+  });
+
+  it("shows why plain git hooks are not installed", async () => {
+    reportMock.mockResolvedValue({
+      ...report,
+      hooks: {
+        ...report.hooks,
+        manager: "plain git hooks",
+        pending: false,
+        note: "Flywheel's hooks are not installed: a pre-push hook already exists. Wire them by hand.",
+      },
+    });
+    renderDialog();
+    expect(await screen.findByText(/hooks are not installed: a pre-push hook already exists/)).toBeInTheDocument();
+    expect(screen.queryByText(/would be created/)).not.toBeInTheDocument();
+  });
+
+  it("shows the folder note of a project inside a larger repository", async () => {
+    reportMock.mockResolvedValue({
+      ...report,
+      folderNote: "This project is the folder `flywheel` of the repository at `/r`.",
+    });
+    renderDialog();
+    expect(await screen.findByText(/is the folder `flywheel` of the repository at `\/r`/)).toBeInTheDocument();
   });
 
   it("sends Accept with the digest of the report shown, once, and closes", async () => {

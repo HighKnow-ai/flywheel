@@ -52,7 +52,7 @@ The newest release is older than the work on `main`, and the signed `.dmg` waits
 - Previous app: `/Users/cymarechal/Flywheel-backups/Flywheel.app.previous-20261125T030149Z`
 
 5. Run the preflight with `--backup <the Board backup path>` (see Start conditions). The preflight accepts the backup as it is.
-6. Open Flywheel. macOS may show a first-run dialog for an unsigned app. If it says the app is damaged, run `xattr -cr /Applications/Flywheel.app`, as in the release note, and open it again.
+6. Open Flywheel. macOS may show a first-run dialog for an unsigned app. A local build is not signed: if macOS says the app is damaged, run `xattr -cr /Applications/Flywheel.app` and open it again.
 
 ### Go back to the previous build
 
