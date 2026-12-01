@@ -7,10 +7,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { checkSignedDmg, isLostConnection, signatureRuntime, signatureTeam } from "../check-signed-dmg.mjs";
 
-const HARDENED = "CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1\nTeamIdentifier=ABCDE12345\n";
+const TEAM_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "team-id");
+const HARDENED = "CodeDirectory v=20500 size=1 flags=0x10000(runtime) hashes=1\nTeamIdentifier=9HX26AWN9Z\n";
 
 /** A scratch directory holding a .dmg and the checksum beside it, and the stubbed tools. */
 function world({ world = {}, bytes = "signed bytes", sums } = {}) {
@@ -59,7 +61,7 @@ test("a signed, notarised, stapled installer passes, and the steps run in order"
   const w = world();
   const r = checkSignedDmg(w.dmg, w.tools);
   assert.equal(r.ok, true, r.problem);
-  assert.match(r.notes.join("\n"), /signed by team ABCDE12345 with the hardened runtime/);
+  assert.match(r.notes.join("\n"), /signed by team 9HX26AWN9Z with the hardened runtime/);
   const order = [/^spctl --status/, /^xattr -w com\.apple\.quarantine/, /^spctl --assess --type open/, /^xcrun stapler validate/, /^hdiutil attach/, /^codesign --verify/, /^codesign -dv/, /^hdiutil detach/];
   const at = order.map((re) => first(w.calls, re));
   assert.ok(at.every((i) => i >= 0), `every tool ran: ${w.calls.join(" | ")}`);
@@ -89,7 +91,7 @@ test("each refusal ends the run, names what failed, and still lets go of the mou
     ["no app inside", { noApp: true }, /no Flywheel\.app inside/],
     ["a failed codesign verify", { verifyFails: true }, /codesign --verify failed/],
     ["no team", { signature: "CodeDirectory v=20500 flags=0x10000(runtime)\n" }, /no Team ID/],
-    ["no hardened runtime", { signature: "CodeDirectory v=20500 flags=0x2(adhoc)\nTeamIdentifier=ABCDE12345\n" }, /hardened runtime/],
+    ["no hardened runtime", { signature: "CodeDirectory v=20500 flags=0x2(adhoc)\nTeamIdentifier=9HX26AWN9Z\n" }, /hardened runtime/],
   ];
   for (const [name, spec, problem] of cases) {
     const w = world({ world: spec });
@@ -100,6 +102,30 @@ test("each refusal ends the run, names what failed, and still lets go of the mou
     assert.equal(w.calls.some((c) => c.startsWith("hdiutil detach")), attached, `${name}: the mount is let go`);
     w.done();
   }
+});
+
+test("the app must be signed by the team committed in team-id, not by any team", () => {
+  assert.equal(fs.readFileSync(TEAM_FILE, "utf8"), "9HX26AWN9Z\n");
+  const other = world({ world: { signature: HARDENED.replace("9HX26AWN9Z", "ABCDE12345") } });
+  const r = checkSignedDmg(other.dmg, other.tools);
+  assert.equal(r.ok, false);
+  assert.match(r.problem, /ABCDE12345.*9HX26AWN9Z/);
+  other.done();
+});
+
+test("a missing or malformed team-id file is refused before any tool runs", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "team-id-"));
+  const bad = path.join(dir, "team-id");
+  fs.writeFileSync(bad, "not a team\n");
+  for (const file of [path.join(dir, "absent"), bad]) {
+    const w = world();
+    const r = checkSignedDmg(w.dmg, w.tools, file);
+    assert.equal(r.ok, false);
+    assert.match(r.problem, /Team ID/);
+    assert.deepEqual(w.calls, []);
+    w.done();
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("a .dmg whose bytes are not the checksummed ones fails at the checksum, before Gatekeeper is asked", () => {
@@ -137,7 +163,7 @@ test("a lost connection to Apple is asked again, with a longer wait each time, a
 });
 
 test("the parsers read what codesign prints", () => {
-  assert.equal(signatureTeam("Identifier=x\nTeamIdentifier=ABCDE12345\n"), "ABCDE12345");
+  assert.equal(signatureTeam("Identifier=x\nTeamIdentifier=9HX26AWN9Z\n"), "9HX26AWN9Z");
   assert.equal(signatureTeam("TeamIdentifier=not set\n"), "not set");
   assert.equal(signatureRuntime(HARDENED), true);
   assert.equal(signatureRuntime("CodeDirectory v=20500 flags=0x0(none)\n"), false);

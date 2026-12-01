@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 
 const APP_NAME = "Flywheel.app";
 const STAPLER_TRIES = 5;
+const TEAM_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "team-id");
 
 /** The tool run for real: its stdout and stderr together, and its exit status. */
 export function realRun(cmd, args) {
@@ -75,12 +76,15 @@ function validateTicket(tools, target) {
 
 /**
  * `{ ok: true, notes }` or `{ ok: false, problem, notes }`. `tools.run(cmd, args)` answers `{ status, out }`, and
- * `tools.sleep(seconds)` waits; both are the real ones unless a test hands in stubs.
+ * `tools.sleep(seconds)` waits; both are the real ones unless a test hands in stubs. `teamFile` holds the one
+ * Team ID the app must be signed by.
  */
-export function checkSignedDmg(dmg, tools = realTools) {
+export function checkSignedDmg(dmg, tools = realTools, teamFile = TEAM_FILE) {
   const notes = [];
   const fail = (problem) => ({ ok: false, problem, notes });
   if (!fs.existsSync(dmg)) return fail(`no ${dmg}`);
+  const pinned = fs.existsSync(teamFile) ? fs.readFileSync(teamFile, "utf8").trim() : "";
+  if (!/^[A-Z0-9]{10}$/.test(pinned)) return fail(`${path.basename(teamFile)} is missing or does not hold one 10-character Team ID`);
   const sums = `${dmg}.sha256`;
   if (!fs.existsSync(sums)) return fail(`no ${sums}: the checksum travels beside the .dmg`);
 
@@ -126,6 +130,7 @@ export function checkSignedDmg(dmg, tools = realTools) {
     const team = signatureTeam(sig);
     if (!/^[A-Z0-9]{10}$/.test(team)) return fail("the app's signature carries no Team ID: it is not signed with a Developer ID");
     if (!signatureRuntime(sig)) return fail("the app does not carry the hardened runtime, which notarisation requires");
+    if (team !== pinned) return fail(`the app is signed by team ${team}, not HighKnow's team ${pinned}`);
     notes.push(`ok: the app is signed by team ${team} with the hardened runtime, and its ticket validates`);
     return { ok: true, notes };
   } finally {

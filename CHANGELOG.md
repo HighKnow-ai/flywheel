@@ -6,6 +6,8 @@ user would recognise. Releases up to v0.1.2 are described on their release pages
 
 ## Unreleased
 
+- Security: the release check refuses a .dmg signed by another team. It requires HighKnow's Team ID,
+  committed in `scripts/release/team-id`, and not just any Developer ID.
 - Fixed: onboarding no longer creates the hook Story when Flywheel's hooks already run, through
   `core.hooksPath` or through the hook manager's own files. For plain git hooks it creates no Story at
   all, because `.git/hooks` is outside version control. The report says how the hooks run, or why they
