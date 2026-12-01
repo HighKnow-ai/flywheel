@@ -91,6 +91,12 @@ test("the installer is the draft's: found, checked, downloaded, verified, and on
   assert.deepEqual([...order].sort((a, b) => a - b), order, "in this order");
 });
 
+test("every PATCH of the release states its tag, which a PATCH without one removes", () => {
+  const patches = [...workflow().matchAll(/--method PATCH(?:\\\n|[^\n])*/g)].map((m) => m[0]);
+  assert.equal(patches.length, 2);
+  for (const patch of patches) assert.match(patch, /-f tag_name="\$TAG"/, patch);
+});
+
 test("nothing before the signed-installer check writes to the draft", () => {
   const release = jobOf("release");
   const before = release.slice(0, release.search(/check-signed-dmg\.mjs/));

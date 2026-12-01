@@ -177,14 +177,15 @@ jobs:
           node scripts/release/check-macho.mjs "$mnt/Flywheel.app"
 
       # The page's name and body, written once the installer has passed. Only now: nothing is changed on
-      # a draft whose installer was refused.
+      # a draft whose installer was refused. The tag is stated: a PATCH without `tag_name` removes the
+      # draft's tag, and `attest` then refuses an `untagged-*` draft (0.4.0's first run).
       - name: Write the release page
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ steps.draft.outputs.id }}
         run: |
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
-            -f name="Flywheel $TAG" -F body=@release-body.md --silent
+            -f tag_name="$TAG" -f name="Flywheel $TAG" -F body=@release-body.md --silent
 
       # A failed run leaves its draft and the next run reuses it (see above), so an SBOM of this
       # name may already be on it: it is replaced, not refused as a duplicate. Uploaded to GitHub's
