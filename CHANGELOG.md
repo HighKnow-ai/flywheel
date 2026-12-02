@@ -6,6 +6,8 @@ user would recognise. Releases up to v0.1.2 are described on their release pages
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-02
+
 - Security: the release check refuses a .dmg signed by another team. It requires HighKnow's Team ID,
   committed in `scripts/release/team-id`, and not just any Developer ID.
 - Fixed: onboarding no longer creates the hook Story when Flywheel's hooks already run, through
