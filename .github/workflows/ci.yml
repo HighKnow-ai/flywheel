@@ -69,6 +69,13 @@ jobs:
       - name: Dependencies (cargo-deny)
         run: cargo deny --locked check --hide-inclusion-graph
 
+      # npm advisories in the two lockfiles the app ships (cargo-deny above covers Rust only). A
+      # high or critical one fails; it reads the lockfile and installs nothing.
+      - name: Dependencies (npm audit)
+        run: |
+          npm --prefix packages/sidecar audit --package-lock-only --audit-level=high
+          npm --prefix packages/desktop audit --package-lock-only --audit-level=high
+
       # Dependencies a crate declares and no source uses. It reads manifests and sources and
       # compiles nothing; a dependency used where it cannot see (a macro, a build script) is named
       # in that crate's [package.metadata.cargo-machete] ignored, with the reason.
